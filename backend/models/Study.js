@@ -54,6 +54,11 @@ const studySchema = new mongoose.Schema({
     of: String,
     default: {}
   },
+  parkingChecklist: [{
+    quickNotes: { type: String, default: '' },
+    customData: { type: Map, of: mongoose.Schema.Types.Mixed, default: {} },
+    order: { type: Number, default: 0 }
+  }],
   lastAccessed: {
     type: Date,
     default: Date.now,

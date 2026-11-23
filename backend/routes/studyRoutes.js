@@ -218,6 +218,104 @@ router.put('/:id', async (req, res) => {
   }
 });
 
+// GET parking checklist for a study
+router.get('/:id/parking-checklist', async (req, res) => {
+  try {
+    const study = await Study.findById(req.params.id).select('parkingChecklist');
+    if (!study) return res.status(404).json({ message: 'Study not found' });
+    let items = study.parkingChecklist || [];
+
+    // Fallback: If parkingChecklist is empty, check if any scenarios had checklistData
+    if (items.length === 0) {
+      const Scenario = require('../models/Scenario');
+      const scs = await Scenario.find({ 
+        studyId: req.params.id, 
+        'checklistData.quickNotes': { $exists: true, $ne: '' } 
+      }).select('checklistData order').lean();
+      if (scs && scs.length > 0) {
+        items = scs.map((sc, i) => ({
+          _id: sc._id,
+          quickNotes: (sc.checklistData && sc.checklistData.quickNotes) || '',
+          customData: sc.checklistData || {},
+          order: sc.order || i
+        }));
+      }
+    }
+
+    res.json(items);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// POST new parking checklist item
+router.post('/:id/parking-checklist', async (req, res) => {
+  try {
+    const study = await Study.findById(req.params.id);
+    if (!study) return res.status(404).json({ message: 'Study not found' });
+    if (!study.parkingChecklist) study.parkingChecklist = [];
+    const newItem = {
+      quickNotes: req.body.quickNotes || '',
+      customData: req.body.customData || req.body.checklistData || {},
+      order: req.body.order !== undefined ? req.body.order : study.parkingChecklist.length
+    };
+    study.parkingChecklist.push(newItem);
+    await study.save();
+    const createdItem = study.parkingChecklist[study.parkingChecklist.length - 1];
+    res.status(201).json(createdItem);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+// PUT update whole parking checklist array (or bulk save)
+router.put('/:id/parking-checklist', async (req, res) => {
+  try {
+    const study = await Study.findById(req.params.id);
+    if (!study) return res.status(404).json({ message: 'Study not found' });
+    if (Array.isArray(req.body.items)) {
+      study.parkingChecklist = req.body.items;
+    } else if (Array.isArray(req.body)) {
+      study.parkingChecklist = req.body;
+    }
+    await study.save();
+    res.json(study.parkingChecklist);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+// PUT update single parking checklist item
+router.put('/:id/parking-checklist/:itemId', async (req, res) => {
+  try {
+    const study = await Study.findById(req.params.id);
+    if (!study) return res.status(404).json({ message: 'Study not found' });
+    const item = study.parkingChecklist.id(req.params.itemId);
+    if (!item) return res.status(404).json({ message: 'Item not found' });
+    if (req.body.quickNotes !== undefined) item.quickNotes = req.body.quickNotes;
+    if (req.body.customData) item.customData = req.body.customData;
+    if (req.body.checklistData) item.customData = req.body.checklistData;
+    if (req.body.order !== undefined) item.order = req.body.order;
+    await study.save();
+    res.json(item);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+// DELETE single parking checklist item
+router.delete('/:id/parking-checklist/:itemId', async (req, res) => {
+  try {
+    const study = await Study.findById(req.params.id);
+    if (!study) return res.status(404).json({ message: 'Study not found' });
+    study.parkingChecklist.pull({ _id: req.params.itemId });
+    await study.save();
+    res.json({ message: 'Item deleted', id: req.params.itemId });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
 // GET full export data for a study
 router.get('/:id/full-export-data', async (req, res) => {
   try {

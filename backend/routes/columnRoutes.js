@@ -8,9 +8,20 @@ router.use(auth);
 // GET columns for a specific registry type within a study
 router.get('/:studyId/:registryType', async (req, res) => {
   try {
-    const setting = await ColumnSetting.findOne({ companyCode: req.user.companyCode, studyId: req.params.studyId,
-      registryType: req.params.registryType
-    });
+    const type = req.params.registryType;
+    let typeQuery = type;
+    if (type === 'checklists' || type === 'parking-checklist') {
+      typeQuery = { $in: ['checklists', 'parking-checklist'] };
+    }
+    const query = { studyId: req.params.studyId, registryType: typeQuery };
+    if (req.user && req.user.companyCode) {
+      query.companyCode = req.user.companyCode;
+    }
+    let setting = await ColumnSetting.findOne(query);
+    if (!setting && req.user && req.user.companyCode) {
+      // Fallback without companyCode if not found
+      setting = await ColumnSetting.findOne({ studyId: req.params.studyId, registryType: typeQuery });
+    }
     
     // If not found, return empty columns array (defaults)
     res.json(setting || { columns: [] });
@@ -22,9 +33,16 @@ router.get('/:studyId/:registryType', async (req, res) => {
 // POST/PUT to save or update columns
 router.put('/:studyId/:registryType', async (req, res) => {
   try {
+    const type = req.params.registryType;
+    const saveType = (type === 'checklists' || type === 'parking-checklist') ? 'parking-checklist' : type;
+    const query = { studyId: req.params.studyId, registryType: { $in: [type, saveType] } };
+    const update = { $set: { columns: req.body.columns, registryType: saveType } };
+    if (req.user && req.user.companyCode) {
+      update.$set.companyCode = req.user.companyCode;
+    }
     const updated = await ColumnSetting.findOneAndUpdate(
-      { studyId: req.params.studyId, registryType: req.params.registryType },
-      { $set: { columns: req.body.columns } },
+      query,
+      update,
       { new: true, upsert: true, runValidators: true }
     );
     res.json(updated);

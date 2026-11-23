@@ -434,7 +434,7 @@ function App() {
         );
       }
 
-      if (studyTab === 'check-lists') {
+      if (studyTab === 'check-lists' || studyTab === 'parking-checklist') {
         return (
           <ChecklistRegistry 
             study={activeStudy} 
@@ -443,6 +443,7 @@ function App() {
             onNavigate={handleStudyNav}
             theme={theme}
             toggleTheme={toggleTheme}
+            onUpdate={setActiveStudy}
           />
         );
       }

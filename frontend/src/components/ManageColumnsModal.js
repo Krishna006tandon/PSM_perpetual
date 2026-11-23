@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import './AddNodeModal.css'; // Reuse modal styling
 
+const API_BASE = (process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in').replace(/\/$/, '');
+
 const ManageColumnsModal = ({ studyId, registryType, onClose, onSave }) => {
   const [columns, setColumns] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -12,7 +14,7 @@ const ManageColumnsModal = ({ studyId, registryType, onClose, onSave }) => {
   const fetchColumns = async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${studyId}/${registryType}`, {
+      const res = await fetch(`${API_BASE}/api/columns/${studyId}/${registryType}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
@@ -35,8 +37,8 @@ const ManageColumnsModal = ({ studyId, registryType, onClose, onSave }) => {
               mappedCols.unshift(sysCol);
             }
           });
-        } else if (registryType === 'checklists' && mappedCols.length === 0) {
-          // Default AT fields for Check List
+        } else if ((registryType === 'checklists' || registryType === 'parking-checklist') && mappedCols.length === 0) {
+          // Default AT fields for Check List / Parking Checklist
           mappedCols = [
             { id: 'at_responsibility', label: 'Responsibility', type: 'fetch', dataSource: 'team', optionsString: '' },
             { id: 'at_target_date', label: 'Target Date', type: 'date', optionsString: '' },
@@ -65,7 +67,7 @@ const ManageColumnsModal = ({ studyId, registryType, onClose, onSave }) => {
       });
 
       const token = localStorage.getItem('token');
-      const res = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${studyId}/${registryType}`, {
+      const res = await fetch(`${API_BASE}/api/columns/${studyId}/${registryType}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ columns: processedCols })

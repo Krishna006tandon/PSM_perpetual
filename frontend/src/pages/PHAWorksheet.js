@@ -2475,24 +2475,37 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     }
   };
 
-  const handleQuickAddNode = async () => {
-    const desc = window.prompt("Enter new Node description:");
+  const handleQuickAddNode = async (insertAfterCurrent = false) => {
+    const promptMsg = insertAfterCurrent && selectedNode
+      ? `Enter description for new Node (inserting after Node ${selectedNode.nodeNumber || (nodes.findIndex(n => n._id === selectedNode._id) + 1)}):`
+      : "Enter new Node description:";
+    const desc = window.prompt(promptMsg);
     if (!desc || !desc.trim()) return;
 
     try {
       const token = localStorage.getItem('token');
+      const payload = { 
+        description: desc.trim(), 
+        intention: '', 
+        boundary: '', 
+        eqCount: '' 
+      };
+      if (insertAfterCurrent && selectedNodeId) {
+        payload.insertAfterNodeId = selectedNodeId;
+      }
+
       const response = await fetch(`${API_BASE}/api/nodes/${study._id}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({ description: desc.trim(), intention: '', boundary: '', eqCount: '' })
+        body: JSON.stringify(payload)
       });
       
       if (response.ok) {
         const newNode = await response.json();
-        setNodes(prev => [...prev, newNode]);
+        await fetchNodes();
         setSelectedNodeId(newNode._id);
       } else {
         alert("Failed to create node. Please try again.");
@@ -3513,12 +3526,11 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         </head>
         <body>
           <h2>HAZOP WORKSHEET - ${escapeHtml(study?.studyName || '')}</h2>
-          <p>Project: ${escapeHtml(study?.projectName || '')} | Facility: ${escapeHtml(study?.facilityName || study?.siteLocation || '')} | Date: ${new Date().toLocaleDateString()}</p>
+          <p>Project: ${escapeHtml(study?.projectName || '')} | Facility: ${escapeHtml(study?.facility || study?.facilityName || study?.siteLocation || '')}${study?.plantUnit ? ` | Plant/Unit: ${escapeHtml(study.plantUnit)}` : ''} | Date: ${new Date().toLocaleDateString()}</p>
           <table border="1">
             <thead>
               <tr>
                 <th rowspan="2">SR.</th>
-                <th colspan="5">DECOMPOSITION OF DEVIATION</th>
                 <th rowspan="2">DEVIATION</th>
                 <th rowspan="2">CAUSE</th>
                 <th colspan="2">CONSEQUENCES</th>
@@ -3536,11 +3548,6 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                 <th rowspan="2">BOWTIE</th>
               </tr>
               <tr>
-                <th class="th-sub">DEVIATION</th>
-                <th class="th-sub">PARAMETER</th>
-                <th class="th-sub">MATERIAL</th>
-                <th class="th-sub">EQUIPMENT</th>
-                <th class="th-sub">INSTRUMENT</th>
                 <th class="th-sub">Immediate</th>
                 <th class="th-sub">Ultimate</th>
                 <th class="th-sub">S</th><th class="th-sub">L</th><th class="th-sub">RR</th>
@@ -3555,7 +3562,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       const renderNodeRows = (nodeScenarios, nodeName) => {
         let rowsHtml = '';
         if (nodeName) {
-          rowsHtml += `<tr><td colspan="${excelHasBowtie ? 27 : 25}" class="node-banner">📁 NODE: ${escapeHtml(nodeName)}</td></tr>`;
+          rowsHtml += `<tr><td colspan="${excelHasBowtie ? 22 : 20}" class="node-banner">📁 NODE: ${escapeHtml(nodeName)}</td></tr>`;
         }
 
         const sorted = sortStudyScenarios(nodeScenarios, studyNodes);
@@ -3699,11 +3706,6 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           rowsHtml += `<tr>`;
           if (isNewDev) {
             rowsHtml += `<td align="center" rowspan="${devSpan}">${devCounter}</td>`;
-            rowsHtml += `<td rowspan="${devSpan}">${escapeHtml(devText)}</td>`;
-            rowsHtml += `<td rowspan="${devSpan}">${escapeHtml(sc.deviationId?.parameter || '')}</td>`;
-            rowsHtml += `<td rowspan="${devSpan}">${escapeHtml(sc.deviationId?.processFlowMaterial || '')}</td>`;
-            rowsHtml += `<td rowspan="${devSpan}">${escapeHtml(sc.deviationId?.locationFrom || '')}</td>`;
-            rowsHtml += `<td rowspan="${devSpan}">${escapeHtml(sc.deviationId?.locationTo || '')}</td>`;
             rowsHtml += `<td rowspan="${devSpan}"><b>${escapeHtml(devText)}</b></td>`;
           }
 
@@ -3762,17 +3764,19 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       };
 
       if (exportAll) {
-        studyNodes.forEach((node) => {
+        studyNodes.forEach((node, nodeIdx) => {
           const nodeScs = exportData.filter(s => {
             const sNId = s.nodeId?._id ? String(s.nodeId._id) : (s.nodeId ? String(s.nodeId) : '');
             return sNId === String(node._id);
           });
           if (nodeScs.length > 0) {
-            tableHtml += renderNodeRows(nodeScs, `${node.nodeNumber || ''} - ${node.description || 'Node'}`);
+            const num = node.nodeNumber || (nodeIdx + 1);
+            tableHtml += renderNodeRows(nodeScs, `Node ${num}: ${node.description || 'Node'}`);
           }
         });
       } else {
-        tableHtml += renderNodeRows(exportData, selectedNode ? `${selectedNode.description}` : '');
+        const num = selectedNode?.nodeNumber || (nodes.findIndex(n => String(n._id) === String(selectedNode?._id)) + 1);
+        tableHtml += renderNodeRows(exportData, selectedNode ? `Node ${num}: ${selectedNode.description}` : '');
       }
 
       tableHtml += `</tbody></table></body></html>`;
@@ -4551,11 +4555,11 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           <div className="pha-metadata-row">
             <div className="pha-metadata-cell" style={{flex: 2}}>
               <span className="pha-metadata-label">SITE / LOCATION</span>
-              <span className="pha-metadata-value">{study.facilityName || 'N/A'}</span>
+              <span className="pha-metadata-value">{study.facility || study.facilityName || study.siteLocation || 'N/A'}</span>
             </div>
             <div className="pha-metadata-cell">
               <span className="pha-metadata-label">PLANT/UNIT</span>
-              <span className="pha-metadata-value">PAGE 1 OF 1</span>
+              <span className="pha-metadata-value">{study.plantUnit || study.plant || 'N/A'}</span>
             </div>
           </div>
           
@@ -4563,7 +4567,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
             <div className="pha-metadata-cell">
               <span className="pha-metadata-label">NODE</span>
               <span className="pha-metadata-value">
-                {selectedNode ? selectedNode.description : 'No node selected'}
+                {selectedNode ? `Node ${selectedNode.nodeNumber || (nodes.findIndex(n => String(n._id) === String(selectedNode._id)) + 1)}: ${selectedNode.description}` : 'No node selected'}
               </span>
             </div>
           </div>
@@ -4896,16 +4900,27 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
             NODE: 
             <select disabled={!canEdit} value={selectedNodeId} onChange={(e) => {
               if (e.target.value === '__ADD_NEW_NODE__') {
-                handleQuickAddNode();
+                handleQuickAddNode(false);
+              } else if (e.target.value === '__INSERT_NODE_HERE__') {
+                handleQuickAddNode(true);
               } else {
                 setSelectedNodeId(e.target.value);
               }
             }}>
               {nodes.length === 0 && <option value="">No nodes</option>}
               {nodes.map((n, i) => (
-                <option key={n._id} value={n._id}>{i + 1}. {n.description}</option>
+                <option key={n._id} value={n._id}>Node {n.nodeNumber || (i + 1)}: {n.description}</option>
               ))}
-              {canEdit && <option value="__ADD_NEW_NODE__" style={{fontStyle: 'italic', color: '#2563eb'}}>+ Add New Node...</option>}
+              {canEdit && selectedNodeId && (
+                <option value="__INSERT_NODE_HERE__" style={{fontStyle: 'italic', color: '#16a34a'}}>
+                  + Insert Node After Node {selectedNode?.nodeNumber || (nodes.findIndex(n => String(n._id) === String(selectedNodeId)) + 1)}...
+                </option>
+              )}
+              {canEdit && (
+                <option value="__ADD_NEW_NODE__" style={{fontStyle: 'italic', color: '#2563eb'}}>
+                  + Add New Node (at end)...
+                </option>
+              )}
             </select>
           </div>
           

@@ -35,8 +35,11 @@ const nodeSchema = new mongoose.Schema({
   order: {
     type: Number,
     default: 0
-  }
-,
+  },
+  nodeNumber: {
+    type: String,
+    default: ''
+  },
   customData: { type: Map, of: mongoose.Schema.Types.Mixed, default: {} }
 }, { timestamps: true });
 

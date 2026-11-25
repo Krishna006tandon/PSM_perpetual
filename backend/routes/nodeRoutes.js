@@ -7,52 +7,111 @@ const checkStudyAccess = require('../middleware/checkStudyAccess');
 // Apply auth middleware
 router.use(auth);
 
+// PUT to reorder nodes in bulk (globally before :studyId param matcher)
+router.put('/reorder', async (req, res) => {
+  try {
+    const { nodes } = req.body; // Array of { id, order } or array of { id, order, nodeNumber }
+    if (!Array.isArray(nodes)) {
+      return res.status(400).json({ message: 'nodes array is required' });
+    }
+    
+    // Process bulk updates
+    const updatePromises = nodes.map((node, idx) => {
+      const id = node.id || node._id;
+      const order = typeof node.order === 'number' ? node.order : idx;
+      const nodeNumber = node.nodeNumber || String(idx + 1);
+      return Node.findByIdAndUpdate(id, { order, nodeNumber });
+    });
+    
+    await Promise.all(updatePromises);
+    res.json({ message: 'Reordered successfully' });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
 // Apply checkStudyAccess middleware to routes targeting a specific study
 router.use('/:studyId', checkStudyAccess);
+
+// PUT to reorder nodes in bulk for a specific study
+router.put('/:studyId/reorder', async (req, res) => {
+  try {
+    const { nodes } = req.body;
+    if (!Array.isArray(nodes)) {
+      return res.status(400).json({ message: 'nodes array is required' });
+    }
+    
+    const updatePromises = nodes.map((node, idx) => {
+      const id = node.id || node._id;
+      const order = typeof node.order === 'number' ? node.order : idx;
+      const nodeNumber = node.nodeNumber || String(idx + 1);
+      return Node.findByIdAndUpdate(id, { order, nodeNumber });
+    });
+    
+    await Promise.all(updatePromises);
+    res.json({ message: 'Reordered successfully' });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
 
 // GET all nodes for a specific study
 router.get('/:studyId', async (req, res) => {
   try {
-    const nodes = await Node.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1 });
+    const nodes = await Node.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1, createdAt: 1 });
     res.json(nodes);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
 
-// POST a new node row (empty or with initial data for copy)
+// POST a new node row (supports appending or inserting in between two nodes)
 router.post('/:studyId', async (req, res) => {
   try {
-    // Find highest order to append at the end
-    const lastNode = await Node.findOne({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: -1 });
-    const newOrder = lastNode ? lastNode.order + 1 : 1;
-
-    const newNode = new Node({ companyCode: req.user.companyCode, studyId: req.params.studyId,
-      order: newOrder,
-      ...req.body
+    const { insertAfterNodeId, insertBeforeNodeId, insertIndex, ...nodeData } = req.body;
+    
+    // Fetch all existing nodes for this study ordered
+    const existingNodes = await Node.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1, createdAt: 1 });
+    
+    let targetIndex = existingNodes.length; // Default: append at end
+    
+    if (insertAfterNodeId) {
+      const idx = existingNodes.findIndex(n => String(n._id) === String(insertAfterNodeId));
+      if (idx !== -1) {
+        targetIndex = idx + 1;
+      }
+    } else if (insertBeforeNodeId) {
+      const idx = existingNodes.findIndex(n => String(n._id) === String(insertBeforeNodeId));
+      if (idx !== -1) {
+        targetIndex = idx;
+      }
+    } else if (typeof insertIndex === 'number' && !isNaN(insertIndex)) {
+      targetIndex = Math.max(0, Math.min(insertIndex, existingNodes.length));
+    }
+    
+    const newNode = new Node({
+      companyCode: req.user.companyCode,
+      studyId: req.params.studyId,
+      order: targetIndex,
+      nodeNumber: String(targetIndex + 1),
+      ...nodeData
     });
 
     const savedNode = await newNode.save();
+
+    // Splice new node into existing list and re-index order and nodeNumber for all nodes
+    existingNodes.splice(targetIndex, 0, savedNode);
+    const updateOps = existingNodes.map((node, i) => 
+      Node.findByIdAndUpdate(node._id, {
+        order: i,
+        nodeNumber: String(i + 1)
+      })
+    );
+    await Promise.all(updateOps);
+
     res.status(201).json(savedNode);
   } catch (err) {
     res.status(400).json({ message: err.message });
-  }
-});
-
-// PUT to reorder nodes in bulk
-router.put('/reorder', async (req, res) => {
-  try {
-    const { nodes } = req.body; // Array of { id, order }
-    
-    // Process bulk updates
-    const updatePromises = nodes.map(node => 
-      Node.findByIdAndUpdate(node.id, { order: node.order })
-    );
-    
-    await Promise.all(updatePromises);
-    res.json({ message: 'Reordered successfully' });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
   }
 });
 
@@ -82,6 +141,16 @@ router.delete('/:id', async (req, res) => {
     if (!deletedNode) {
       return res.status(404).json({ message: 'Node not found' });
     }
+
+    // Re-index remaining nodes for this study
+    if (deletedNode.studyId) {
+      const remainingNodes = await Node.find({ studyId: deletedNode.studyId }).sort({ order: 1, createdAt: 1 });
+      const updateOps = remainingNodes.map((node, i) => 
+        Node.findByIdAndUpdate(node._id, { order: i, nodeNumber: String(i + 1) })
+      );
+      await Promise.all(updateOps);
+    }
+
     res.json({ message: 'Node deleted successfully' });
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -99,8 +168,9 @@ router.post('/:studyId/:nodeId/duplicate', async (req, res) => {
       return res.status(404).json({ message: 'Source node not found' });
     }
 
-    const lastNode = await Node.findOne({ companyCode: req.user.companyCode, studyId }).sort({ order: -1 });
-    const newOrder = lastNode ? lastNode.order + 1 : 1;
+    const existingNodes = await Node.find({ companyCode: req.user.companyCode, studyId }).sort({ order: 1, createdAt: 1 });
+    const sourceIdx = existingNodes.findIndex(n => String(n._id) === String(nodeId));
+    const targetIdx = sourceIdx !== -1 ? sourceIdx + 1 : existingNodes.length;
 
     const newNode = new Node({
       companyCode: req.user.companyCode,
@@ -110,11 +180,18 @@ router.post('/:studyId/:nodeId/duplicate', async (req, res) => {
       boundary: sourceNode.boundary,
       eqCount: sourceNode.eqCount,
       equipments: sourceNode.equipments ? sourceNode.equipments.map(e => ({ ...(e.toObject ? e.toObject() : e), _id: undefined })) : [],
-      order: newOrder,
+      order: targetIdx,
+      nodeNumber: String(targetIdx + 1),
       customData: sourceNode.customData
     });
 
     const savedNode = await newNode.save();
+
+    existingNodes.splice(targetIdx, 0, savedNode);
+    const updateOps = existingNodes.map((n, i) => 
+      Node.findByIdAndUpdate(n._id, { order: i, nodeNumber: String(i + 1) })
+    );
+    await Promise.all(updateOps);
 
     // Duplicate all scenarios belonging to sourceNode
     const sourceScenarios = await Scenario.find({ studyId, nodeId }).sort({ order: 1 });

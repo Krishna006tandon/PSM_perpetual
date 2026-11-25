@@ -2,7 +2,10 @@ import React, { useState, useEffect } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import AddNodeModal from '../components/AddNodeModal';
 import ManageColumnsModal from '../components/ManageColumnsModal';
+import { getApiUrl } from '../utils/apiConfig';
 import './NodeRegistry.css';
+
+const API_BASE = getApiUrl();
 
 const AutoResizeTextarea = ({ value, onChange, onBlur, disabled }) => {
   const textareaRef = React.useRef(null);
@@ -52,12 +55,15 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   const [loading, setLoading] = useState(true);
   const [selectedRowId, setSelectedRowId] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [insertTargetNodeId, setInsertTargetNodeId] = useState(null);
+  const [draggedIndex, setDraggedIndex] = useState(null);
+  const [dragOverIndex, setDragOverIndex] = useState(null);
 
   const fetchNodes = async () => {
     try {
       const token = localStorage.getItem('token');
       
-      const colRes = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${study._id}/nodes`, {
+      const colRes = await fetch(`${API_BASE}/api/columns/${study._id}/nodes`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (colRes.ok) {
@@ -65,7 +71,7 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         setColumns(colData.columns || []);
       }
 
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/nodes/${study._id}`, {
+      const response = await fetch(`${API_BASE}/api/nodes/${study._id}`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -113,7 +119,7 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         payload[field] = value;
       }
 
-      await fetch(`https://api.perpetualsolutions.co.in/api/nodes/${id}`, {
+      await fetch(`${API_BASE}/api/nodes/${id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -154,14 +160,15 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   };
 
   const handleAddNodeSuccess = (newNode) => {
-    setNodes(prev => [...prev, newNode]);
+    fetchNodes();
     setIsModalOpen(false);
+    setInsertTargetNodeId(null);
   };
 
   const handleDelete = async (id) => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/nodes/${id}`, {
+      const response = await fetch(`${API_BASE}/api/nodes/${id}`, {
         method: 'DELETE',
         headers: {
           'Authorization': `Bearer ${token}`
@@ -170,6 +177,7 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       if (response.ok) {
         setNodes(prevNodes => prevNodes.filter(node => node._id !== id));
         if (selectedRowId === id) setSelectedRowId(null);
+        fetchNodes();
       }
     } catch (error) {
       console.error('Failed to delete node:', error);
@@ -183,29 +191,22 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
 
     try {
       const token = localStorage.getItem('token');
-      const { _id, createdAt, updatedAt, order, ...copyData } = nodeToCopy;
-      
-      
-      const colRes = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${study._id}/nodes`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      if (colRes.ok) {
-        const colData = await colRes.json();
-        setColumns(colData.columns || []);
-      }
+      const { _id, createdAt, updatedAt, order, nodeNumber, ...copyData } = nodeToCopy;
 
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/nodes/${study._id}`, {
+      const response = await fetch(`${API_BASE}/api/nodes/${study._id}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify(copyData)
+        body: JSON.stringify({
+          ...copyData,
+          insertAfterNodeId: selectedRowId
+        })
       });
       
       if (response.ok) {
-        const newNode = await response.json();
-        setNodes(prev => [...prev, newNode]);
+        fetchNodes();
       }
     } catch (error) {
       console.error('Failed to copy node:', error);
@@ -232,24 +233,100 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     newNodes[index] = newNodes[swapIndex];
     newNodes[swapIndex] = temp;
     
-    const updatedNodes = newNodes.map((node, i) => ({ ...node, order: i }));
+    const updatedNodes = newNodes.map((node, i) => ({ 
+      ...node, 
+      order: i,
+      nodeNumber: String(i + 1)
+    }));
     setNodes(updatedNodes);
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`https://api.perpetualsolutions.co.in/api/nodes/reorder`, {
+      await fetch(`${API_BASE}/api/nodes/${study._id}/reorder`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
         body: JSON.stringify({ 
-          nodes: updatedNodes.map(n => ({ id: n._id, order: n.order }))
+          nodes: updatedNodes.map(n => ({ id: n._id, order: n.order, nodeNumber: n.nodeNumber }))
         })
       });
     } catch (error) {
       console.error('Failed to reorder nodes:', error);
+      fetchNodes();
     }
+  };
+
+  // Drag and Drop handlers
+  const handleDragStart = (e, index) => {
+    if (!canEdit) return;
+    setDraggedIndex(index);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(index));
+  };
+
+  const handleDragOver = (e, index) => {
+    if (!canEdit) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverIndex !== index) {
+      setDragOverIndex(index);
+    }
+  };
+
+  const handleDragLeave = (e, index) => {
+    if (dragOverIndex === index) {
+      setDragOverIndex(null);
+    }
+  };
+
+  const handleDrop = async (e, targetIndex) => {
+    if (!canEdit) return;
+    e.preventDefault();
+    const sourceIndex = draggedIndex !== null ? draggedIndex : parseInt(e.dataTransfer.getData('text/plain'), 10);
+    setDraggedIndex(null);
+    setDragOverIndex(null);
+
+    if (sourceIndex === null || isNaN(sourceIndex) || sourceIndex === targetIndex) return;
+
+    const newNodes = [...nodes];
+    const [movedNode] = newNodes.splice(sourceIndex, 1);
+    newNodes.splice(targetIndex, 0, movedNode);
+
+    const updatedNodes = newNodes.map((node, i) => ({
+      ...node,
+      order: i,
+      nodeNumber: String(i + 1)
+    }));
+    setNodes(updatedNodes);
+
+    try {
+      const token = localStorage.getItem('token');
+      await fetch(`${API_BASE}/api/nodes/${study._id}/reorder`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ 
+          nodes: updatedNodes.map(n => ({ id: n._id, order: n.order, nodeNumber: n.nodeNumber }))
+        })
+      });
+    } catch (error) {
+      console.error('Failed to reorder nodes:', error);
+      fetchNodes();
+    }
+  };
+
+  const handleDragEnd = () => {
+    setDraggedIndex(null);
+    setDragOverIndex(null);
+  };
+
+  const handleOpenInsertModal = (targetNodeId = null) => {
+    setInsertTargetNodeId(targetNodeId);
+    setIsModalOpen(true);
   };
 
   const handlePrint = () => {
@@ -257,11 +334,12 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   };
 
   const handleExport = () => {
-    const headers = ['DESCRIPTION', 'INTENTION', 'BOUNDARY', 'EQ. COUNT'];
+    const headers = ['#', 'DESCRIPTION', 'INTENTION', 'BOUNDARY', 'EQ. COUNT'];
     const csvRows = [headers.join(',')];
     
-    nodes.forEach(node => {
+    nodes.forEach((node, idx) => {
       const row = [
+        `"${node.nodeNumber || idx + 1}"`,
         `"${node.description || ''}"`,
         `"${node.intention || ''}"`,
         `"${node.boundary || ''}"`,
@@ -296,9 +374,26 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         </div>
 
         <div className="nodes-toolbar">
-          {canEdit && <button className="toolbar-btn" onClick={() => setIsModalOpen(true)} title="Add Node">
-            <span className="icon-plus">⊕</span>
-          </button>}
+          {canEdit && (
+            <button 
+              className="toolbar-btn" 
+              onClick={() => handleOpenInsertModal(null)} 
+              title="Add Node at End"
+            >
+              <span className="icon-plus">⊕</span>
+            </button>
+          )}
+          {canEdit && (
+            <button 
+              className="toolbar-btn" 
+              onClick={() => handleOpenInsertModal(selectedRowId)} 
+              title={selectedRowId ? "Insert Node Below Selected Row" : "Insert Node"}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', fontWeight: '600', color: '#16a34a' }}
+            >
+              <span style={{ fontSize: '15px' }}>⊞</span>
+              <span style={{ fontSize: '11px' }}>Insert Node</span>
+            </button>
+          )}
           <div className="toolbar-divider"></div>
           
           {canEdit && <button className="toolbar-btn" onClick={handleCopy} title="Copy Selected Row">
@@ -330,23 +425,38 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           <table className="nodes-table">
             <thead>
               <tr>
-                <th className="col-num">#</th>
+                <th className="col-num" style={{ minWidth: '55px' }}>#</th>
                 <th className="col-description">DESCRIPTION</th>
                 <th className="col-intention">INTENTION</th>
                 <th className="col-boundary">BOUNDARY</th>
                 <th className="col-eq-count">EQ. COUNT</th>
                 {columns.map(col => <th key={col.id} className="col-custom">{col.label}</th>)}
-                {canEdit && <th className="col-actions">ACTIONS</th>}
+                {canEdit && <th className="col-actions" style={{ minWidth: '80px' }}>ACTIONS</th>}
               </tr>
             </thead>
             <tbody>
               {!loading && nodes.map((node, index) => (
                 <tr 
                   key={node._id} 
-                  className={selectedRowId === node._id ? 'selected-row' : ''}
+                  className={`node-row ${selectedRowId === node._id ? 'selected-row' : ''} ${draggedIndex === index ? 'dragging-row' : ''} ${dragOverIndex === index ? 'drag-over-row' : ''}`}
                   onClick={() => setSelectedRowId(node._id)}
+                  draggable={canEdit}
+                  onDragStart={(e) => handleDragStart(e, index)}
+                  onDragOver={(e) => handleDragOver(e, index)}
+                  onDragLeave={(e) => handleDragLeave(e, index)}
+                  onDrop={(e) => handleDrop(e, index)}
+                  onDragEnd={handleDragEnd}
                 >
-                  <td className="col-num">{index + 1}</td>
+                  <td 
+                    className="col-num"
+                    title={canEdit ? "Drag and drop to reorder / replace position" : ""}
+                    style={{ cursor: canEdit ? 'grab' : 'default', userSelect: 'none' }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '3px' }}>
+                      {canEdit && <span className="drag-handle" style={{ color: '#94a3b8', fontSize: '13px' }}>⠿</span>}
+                      <span>{node.nodeNumber || index + 1}</span>
+                    </div>
+                  </td>
                   <td>
                     <AutoResizeTextarea disabled={!canEdit}  
                       value={node.description} 
@@ -381,10 +491,20 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                     </td>
                   ))}
                   {canEdit && (
-                    <td className="col-actions" style={{textAlign: 'center', verticalAlign: 'middle'}}>
+                    <td className="col-actions" style={{textAlign: 'center', verticalAlign: 'middle', whiteSpace: 'nowrap'}}>
+                      <button 
+                        onClick={(e) => { 
+                          e.stopPropagation(); 
+                          handleOpenInsertModal(node._id); 
+                        }} 
+                        style={{background: 'none', border: 'none', cursor: 'pointer', color: '#16a34a', fontSize: '15px', marginRight: '8px'}}
+                        title="Insert Node Below"
+                      >
+                        ➕
+                      </button>
                       <button 
                         onClick={(e) => { e.stopPropagation(); handleDelete(node._id); }} 
-                        style={{background: 'none', border: 'none', cursor: 'pointer', color: '#dc3545', fontSize: '16px'}}
+                        style={{background: 'none', border: 'none', cursor: 'pointer', color: '#dc3545', fontSize: '15px'}}
                         title="Delete Row"
                       >
                         🗑️
@@ -409,7 +529,12 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       {isModalOpen && (
         <AddNodeModal 
           studyId={study._id} 
-          onClose={() => setIsModalOpen(false)} 
+          nodes={nodes}
+          defaultInsertAfterNodeId={insertTargetNodeId}
+          onClose={() => {
+            setIsModalOpen(false);
+            setInsertTargetNodeId(null);
+          }} 
           onSuccess={handleAddNodeSuccess} 
         />
       )}

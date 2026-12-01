@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { flushBeforeAction } from '../utils/saveCoordinator';
 import './StudyLayout.css';
 
 // SVG Icons for the sidebar items
@@ -111,13 +112,27 @@ const StudyLayout = ({ activeTab, onBack, onNavigate, theme, toggleTheme, userFe
     return false;
   };
 
+  const safeNavigate = async (tab) => {
+    const ok = await flushBeforeAction('switch tabs');
+    if (ok && onNavigate) {
+      onNavigate(tab);
+    }
+  };
+
+  const safeBack = async () => {
+    const ok = await flushBeforeAction('leave this study');
+    if (ok && onBack) {
+      onBack();
+    }
+  };
+
   const handleItemClick = (item) => {
     // If it has subItems, toggle the radial menu
     if (item.subItems && item.subItems.length > 0) {
       setOpenMenuId(openMenuId === item.id ? null : item.id);
     } else {
-      // If no subItems, just navigate directly
-      onNavigate(item.id);
+      // If no subItems, just navigate directly after flushing unsaved changes
+      safeNavigate(item.id);
       setOpenMenuId(null);
     }
   };
@@ -150,7 +165,7 @@ const StudyLayout = ({ activeTab, onBack, onNavigate, theme, toggleTheme, userFe
         
         {/* Radial Animated Sidebar */}
         <div className="study-radial-sidebar">
-          <div className="sidebar-header" onClick={onBack}>
+          <div className="sidebar-header" onClick={safeBack}>
             <span>&lt;</span> BACK TO LIST
           </div>
           
@@ -188,7 +203,7 @@ const StudyLayout = ({ activeTab, onBack, onNavigate, theme, toggleTheme, userFe
                               if (!subItem.isHideButton) {
                                 // For pha-worksheets-analysis, we map it back to pha-worksheets which is what App expects
                                 const navigateTo = subItem.id === 'pha-worksheets-analysis' ? 'pha-worksheets' : subItem.id;
-                                onNavigate(navigateTo);
+                                safeNavigate(navigateTo);
                               }
                               setOpenMenuId(null); // Close menu whether it's a real tab or the Hide button
                             }}

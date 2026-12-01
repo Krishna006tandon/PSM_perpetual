@@ -1,8 +1,18 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import ManageColumnsModal from '../components/ManageColumnsModal';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import { sortStudyScenarios, buildStudyRecommendationRegistry } from '../utils/recommendationUtils';
+import {
+  escapeHtml,
+  hexToRgb,
+  isDarkRgb,
+  resolveRiskColorHex,
+  computeRiskScore,
+  exportRecommendationsOnlyPDF
+} from '../utils/recommendationReportUtils';
+import { useManualSave } from '../utils/useManualSave';
+import ManualSaveButton from '../components/ManualSaveButton';
 import './DynamicRegistry.css';
 
 const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}) => {
@@ -22,6 +32,21 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
+  const scenariosRef = useRef([]);
+
+  useEffect(() => {
+    scenariosRef.current = scenarios;
+  }, [scenarios]);
+
+  const {
+    saveState,
+    dirtyCount,
+    lastSavedAt,
+    saveError,
+    markDirty,
+    trackAutoSave,
+    handleManualSave
+  } = useManualSave({ enabled: !!canEdit });
 
   useEffect(() => {
     fetchData();
@@ -106,27 +131,12 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
     }
   };
 
-  const getRiskColor = (sVal, lVal) => {
-    const s = parseInt(sVal);
-    const l = parseInt(lVal);
-    if (!s || !l || !riskCriteria) return 'transparent';
-    const cell = riskCriteria.matrixCells?.find(c => c.severityLevel === s && c.likelihoodLevel === l);
-    if (!cell) return 'transparent';
-    const cat = riskCriteria.riskCategories?.find(c => c.name === cell.category);
-    return cat ? cat.color : 'transparent';
+  const getRiskColor = (sVal, lVal, scoreVal = null) => {
+    return resolveRiskColorHex(sVal, lVal, scoreVal, riskCriteria);
   };
 
   const calculateRiskScore = (sVal, lVal) => {
-    const s = parseInt(sVal);
-    const l = parseInt(lVal);
-    if (isNaN(s) || isNaN(l) || !s || !l) return '';
-    if (riskCriteria?.matrixCells) {
-      const cell = riskCriteria.matrixCells.find(
-        c => String(c.severityLevel) === String(s) && String(c.likelihoodLevel) === String(l)
-      );
-      if (cell && cell.score) return String(cell.score);
-    }
-    return String(s * l);
+    return computeRiskScore(sVal, lVal, riskCriteria);
   };
 
   const renderSeverityOptions = (currentVal) => {
@@ -165,55 +175,91 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
     );
   };
 
+  const saveRecScenarioById = (scId) => {
+    const latest = scenariosRef.current.find(s => s._id === scId);
+    if (!latest) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    const apiUrl = process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in';
+    return fetch(`${apiUrl}/api/scenarios/${scId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        additionalProtection: latest.additionalProtection || '',
+        additionalProtectionType: latest.additionalProtectionType || '',
+        inherentRiskS: latest.inherentRiskS || '',
+        inherentRiskL: latest.inherentRiskL || '',
+        inherentRiskRR: latest.inherentRiskRR || '',
+        mitigatedRiskS: latest.mitigatedRiskS || '',
+        mitigatedRiskL: latest.mitigatedRiskL || '',
+        mitigatedRiskRR: latest.mitigatedRiskRR || '',
+        residualRiskS: latest.residualRiskS || '',
+        residualRiskL: latest.residualRiskL || '',
+        residualRiskRR: latest.residualRiskRR || '',
+        recommendationData: latest.recommendationData || {}
+      })
+    });
+  };
+
   const handleCellChange = (id, field, value, isCustom = false) => {
     const targetUnique = uniqueRecommendations.find(u => u._id === id || u.occurrences?.some(o => o._id === id));
     const targetIds = targetUnique?.occurrences ? targetUnique.occurrences.map(o => o._id) : [id];
 
-    setScenarios(prev => prev.map(sc => {
-      if (targetIds.includes(sc._id)) {
-        if (isCustom) {
-          const newData = { ...(sc.recommendationData || {}) };
-          newData[field] = value;
-          return { ...sc, recommendationData: newData };
-        }
-        const updated = { ...sc, [field]: value };
-        if (field === 'inherentRiskS' || field === 'inherentRiskL') {
-          if (field === 'inherentRiskS') {
-            if (!updated.mitigatedRiskS || updated.mitigatedRiskS === sc.inherentRiskS) updated.mitigatedRiskS = value;
-            if (!updated.residualRiskS || updated.residualRiskS === sc.inherentRiskS) updated.residualRiskS = value;
+    setScenarios(prev => {
+      const next = prev.map(sc => {
+        if (targetIds.includes(sc._id)) {
+          if (isCustom) {
+            const newData = { ...(sc.recommendationData || {}) };
+            newData[field] = value;
+            return { ...sc, recommendationData: newData };
           }
-          if (field === 'inherentRiskL') {
-            if (!updated.mitigatedRiskL) updated.mitigatedRiskL = value;
-            if (!updated.residualRiskL) updated.residualRiskL = value;
-          }
-          updated.inherentRiskRR = calculateRiskScore(updated.inherentRiskS, updated.inherentRiskL);
-          updated.mitigatedRiskRR = calculateRiskScore(updated.mitigatedRiskS, updated.mitigatedRiskL);
-          updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
-        } else if (field === 'mitigatedRiskS' || field === 'mitigatedRiskL') {
-          if (field === 'mitigatedRiskS') {
-            updated.mitigatedRiskS = value;
-            if (!updated.residualRiskS || updated.residualRiskS === sc.mitigatedRiskS) {
+          const updated = { ...sc, [field]: value };
+          if (field === 'inherentRiskS' || field === 'inherentRiskL') {
+            if (field === 'inherentRiskS') {
+              if (!updated.mitigatedRiskS || updated.mitigatedRiskS === sc.inherentRiskS) updated.mitigatedRiskS = value;
+              if (!updated.residualRiskS || updated.residualRiskS === sc.inherentRiskS) updated.residualRiskS = value;
+            }
+            if (field === 'inherentRiskL') {
+              if (!updated.mitigatedRiskL) updated.mitigatedRiskL = value;
+              if (!updated.residualRiskL) updated.residualRiskL = value;
+            }
+            updated.inherentRiskRR = calculateRiskScore(updated.inherentRiskS, updated.inherentRiskL);
+            updated.mitigatedRiskRR = calculateRiskScore(updated.mitigatedRiskS, updated.mitigatedRiskL);
+            updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
+          } else if (field === 'mitigatedRiskS' || field === 'mitigatedRiskL') {
+            if (field === 'mitigatedRiskS') {
+              updated.mitigatedRiskS = value;
+              if (!updated.residualRiskS || updated.residualRiskS === sc.mitigatedRiskS) {
+                updated.residualRiskS = value;
+              }
+            }
+            if (field === 'mitigatedRiskL') {
+              updated.mitigatedRiskL = value;
+            }
+            updated.mitigatedRiskRR = calculateRiskScore(updated.mitigatedRiskS, updated.mitigatedRiskL);
+            updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
+          } else if (field === 'residualRiskS' || field === 'residualRiskL') {
+            if (field === 'residualRiskS') {
               updated.residualRiskS = value;
             }
+            if (field === 'residualRiskL') {
+              updated.residualRiskL = value;
+            }
+            updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
           }
-          if (field === 'mitigatedRiskL') {
-            updated.mitigatedRiskL = value;
-          }
-          updated.mitigatedRiskRR = calculateRiskScore(updated.mitigatedRiskS, updated.mitigatedRiskL);
-          updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
-        } else if (field === 'residualRiskS' || field === 'residualRiskL') {
-          if (field === 'residualRiskS') {
-            updated.residualRiskS = value;
-          }
-          if (field === 'residualRiskL') {
-            updated.residualRiskL = value;
-          }
-          updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
+          return updated;
         }
-        return updated;
-      }
-      return sc;
-    }));
+        return sc;
+      });
+      scenariosRef.current = next;
+      return next;
+    });
+
+    targetIds.forEach((scId) => {
+      markDirty(`rec:${scId}`, () => saveRecScenarioById(scId));
+    });
   };
 
   const handleBlur = async (id, field, value, isCustom = false) => {
@@ -221,7 +267,7 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
       const token = localStorage.getItem('token');
       const apiUrl = process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in';
       const targetUnique = uniqueRecommendations.find(u => u._id === id || u.occurrences?.some(o => o._id === id));
-      const targetScenarios = targetUnique?.occurrences || [scenarios.find(s => s._id === id)].filter(Boolean);
+      const targetScenarios = targetUnique?.occurrences || [scenariosRef.current.find(s => s._id === id)].filter(Boolean);
 
       for (const sc of targetScenarios) {
         let payload = {};
@@ -271,14 +317,16 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
           }
         }
 
-        await fetch(`${apiUrl}/api/scenarios/${sc._id}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify(payload)
-        });
+        await trackAutoSave(`rec:${sc._id}`, () =>
+          fetch(`${apiUrl}/api/scenarios/${sc._id}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify(payload)
+          })
+        );
       }
     } catch (error) {
       console.error('Failed to save scenario:', error);
@@ -552,9 +600,10 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
     return () => clearTimeout(timer);
   }, [undoToast]);
 
-  // Export Recommendation Sheet to Excel (Issue 9)
+  // Export Recommendation Sheet to Excel with Colored Risk Ranking (Issue 9)
   const exportToExcel = () => {
-    const colHeaders = columns.map(c => c.label);
+    const rowsToExport = filteredRecommendations;
+    const colHeaders = columns.map(c => `<th>${escapeHtml(c.label)}</th>`).join('');
     let tableHtml = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
       <head>
@@ -572,14 +621,14 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
         <![endif]-->
         <meta http-equiv="content-type" content="text/plain; charset=UTF-8"/>
         <style>
-          th { background-color: #0f172a; color: #ffffff; font-weight: bold; border: 1px solid #cbd5e1; padding: 8px; }
+          th { background-color: #0f172a; color: #ffffff; font-weight: bold; border: 1px solid #cbd5e1; padding: 8px; text-align: center; }
           td { border: 1px solid #cbd5e1; padding: 6px; vertical-align: top; }
           .node-hdr { background-color: #e2e8f0; font-weight: bold; font-size: 13px; color: #0f172a; }
         </style>
       </head>
       <body>
-        <h2>RECOMMENDATIONS REGISTRY - ${study.studyName || ''}</h2>
-        <p>Project: ${study.projectName || ''} | Facility: ${study.facilityName || ''} | Generated: ${new Date().toLocaleDateString()}</p>
+        <h2>RECOMMENDATIONS REGISTRY - ${escapeHtml(study.studyName || '')}</h2>
+        <p>Project: ${escapeHtml(study.projectName || '')} | Facility: ${escapeHtml(study.facilityName || study.facility || '')} | Generated: ${new Date().toLocaleDateString()}</p>
         <table border="1">
           <thead>
             <tr>
@@ -598,46 +647,59 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
               <th>RESIDUAL S</th>
               <th>RESIDUAL L</th>
               <th>RESIDUAL RR</th>
-              ${colHeaders.map(h => `<th>${h}</th>`).join('')}
+              ${colHeaders}
             </tr>
           </thead>
           <tbody>
     `;
 
+    const buildRiskRankCell = (sVal, lVal, rrVal) => {
+      const color = getRiskColor(sVal, lVal, rrVal);
+      if (color && color !== 'transparent') {
+        const rgb = hexToRgb(color);
+        const textColor = isDarkRgb(rgb) ? '#ffffff' : '#000000';
+        return `<td align="center" bgcolor="${escapeHtml(color)}" style="background-color: ${escapeHtml(color)}; color: ${textColor}; font-weight: bold; vertical-align: middle;">${escapeHtml(rrVal)}</td>`;
+      }
+      return `<td align="center" style="font-weight: bold; vertical-align: middle;">${escapeHtml(rrVal)}</td>`;
+    };
+
     let lastNodeId = null;
-    uniqueRecommendations.forEach((sc) => {
+    rowsToExport.forEach((sc) => {
       const nodeDesc = sc.nodeNames?.join(', ') || sc.nodeId?.description || 'General Node';
       if (sc.nodeId?._id !== lastNodeId) {
         lastNodeId = sc.nodeId?._id;
         tableHtml += `
           <tr class="node-hdr">
-            <td colspan="${15 + columns.length}">📁 NODE: ${sc.nodeId?.description || 'General Node'}</td>
+            <td colspan="${15 + columns.length}" bgcolor="#e2e8f0" style="background-color: #e2e8f0; font-weight: bold;">📁 NODE: ${escapeHtml(sc.nodeId?.description || 'General Node')}</td>
           </tr>
         `;
       }
 
       const recNo = sc.displayRecNo || recNumberMap[sc._id] || '';
-      const customCells = columns.map(c => `<td>${(sc.recommendationData && sc.recommendationData[c.id]) || ''}</td>`).join('');
+      const customCells = columns.map(c => `<td>${escapeHtml((sc.recommendationData && sc.recommendationData[c.id]) || '')}</td>`).join('');
+      const irRR = sc.inherentRiskRR || calculateRiskScore(sc.inherentRiskS, sc.inherentRiskL);
+      const mrRR = sc.mitigatedRiskRR || calculateRiskScore(sc.mitigatedRiskS, sc.mitigatedRiskL);
       const resS = sc.residualRiskS || '';
       const resL = sc.residualRiskL || '';
       const resRR = sc.residualRiskRR || ((resS && resL) ? calculateRiskScore(resS, resL) : '');
+
       tableHtml += `
         <tr>
-          <td align="center" style="font-weight: bold;">${recNo}</td>
-          <td>${sc.additionalProtection || ''}</td>
-          <td>${nodeDesc}</td>
-          <td>${sc.deviationId?.deviationAuto || ''}</td>
-          <td>${sc.causeId?.description || ''}</td>
-          <td>${sc.consequencesImmediate || ''}</td>
-          <td>${sc.inherentRiskS || ''}</td>
-          <td>${sc.inherentRiskL || ''}</td>
-          <td>${sc.inherentRiskRR || calculateRiskScore(sc.inherentRiskS, sc.inherentRiskL)}</td>
-          <td>${sc.mitigatedRiskS || ''}</td>
-          <td>${sc.mitigatedRiskL || ''}</td>
-          <td>${sc.mitigatedRiskRR || calculateRiskScore(sc.mitigatedRiskS, sc.mitigatedRiskL)}</td>
-          <td>${resS}</td>
-          <td>${resL}</td>
-          <td>${resRR}</td>
+          <td align="center" style="font-weight: bold; vertical-align: middle;">${escapeHtml(recNo)}</td>
+          <td>${escapeHtml(sc.additionalProtection || '')}</td>
+          <td>${escapeHtml(nodeDesc)}</td>
+          <td>${escapeHtml(sc.deviationId?.deviationAuto || '')}</td>
+          <td>${escapeHtml(sc.causeId?.description || '')}</td>
+          <td>${escapeHtml(sc.consequencesImmediate || '')}</td>
+          <td align="center" style="font-weight: bold; vertical-align: middle;">${escapeHtml(sc.inherentRiskS || '')}</td>
+          <td align="center" style="font-weight: bold; vertical-align: middle;">${escapeHtml(sc.inherentRiskL || '')}</td>
+          ${buildRiskRankCell(sc.inherentRiskS, sc.inherentRiskL, irRR)}
+          <td align="center" style="font-weight: bold; vertical-align: middle;">${escapeHtml(sc.mitigatedRiskS || '')}</td>
+          <td align="center" style="font-weight: bold; vertical-align: middle;">${escapeHtml(sc.mitigatedRiskL || '')}</td>
+          ${buildRiskRankCell(sc.mitigatedRiskS, sc.mitigatedRiskL, mrRR)}
+          <td align="center" style="font-weight: bold; vertical-align: middle;">${escapeHtml(resS)}</td>
+          <td align="center" style="font-weight: bold; vertical-align: middle;">${escapeHtml(resL)}</td>
+          ${buildRiskRankCell(resS, resL, resRR)}
           ${customCells}
         </tr>
       `;
@@ -651,6 +713,17 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
     const safeStudyName = (study.studyName || 'Study').replace(/[/\\?%*:|"<>]/g, '_').trim();
     link.download = `Recommendations_Registry_${safeStudyName}.xls`;
     link.click();
+  };
+
+  // Export Recommendation Sheet to Standardized PDF
+  const exportToPDF = () => {
+    exportRecommendationsOnlyPDF({
+      study,
+      uniqueRecommendations: filteredRecommendations,
+      recNumberMap,
+      riskCriteria,
+      columns
+    });
   };
 
   // Export Recommendation Sheet to CSV (Issue 9)
@@ -720,6 +793,15 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
             onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }} 
           />
           {canEdit && (
+            <ManualSaveButton
+              saveState={saveState}
+              dirtyCount={dirtyCount}
+              lastSavedAt={lastSavedAt}
+              saveError={saveError}
+              onSave={handleManualSave}
+            />
+          )}
+          {canEdit && (
             <button className="btn-manage-columns" onClick={() => setIsManageColumnsOpen(true)}>
               <span className="icon">◫</span> MANAGE COLUMNS
             </button>
@@ -744,9 +826,17 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
             className="btn-manage-columns" 
             onClick={exportToExcel}
             style={{ backgroundColor: '#10b981', color: '#ffffff', border: 'none' }}
-            title="Export Recommendations to Excel"
+            title="Export Recommendations to Excel with Colored Risk Ranking"
           >
             📥 EXPORT EXCEL
+          </button>
+          <button 
+            className="btn-manage-columns" 
+            onClick={exportToPDF}
+            style={{ backgroundColor: '#dc2626', color: '#ffffff', border: 'none' }}
+            title="Export Only Recommendations to Formatted PDF"
+          >
+            📥 EXPORT PDF
           </button>
           <button 
             className="btn-manage-columns" 

@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import ManageColumnsModal from '../components/ManageColumnsModal';
 import AddDeviationModal from '../components/AddDeviationModal';
+import { useManualSave } from '../utils/useManualSave';
+import ManualSaveButton from '../components/ManualSaveButton';
 import './DeviationRegistry.css';
 
 const AutoResizeTextarea = ({ value, onChange, onBlur, disabled }) => {
@@ -86,24 +88,66 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
 
 
 
+  const deviationsRef = useRef([]);
+  useEffect(() => {
+    deviationsRef.current = deviations;
+  }, [deviations]);
+
+  const {
+    saveState,
+    dirtyCount,
+    lastSavedAt,
+    saveError,
+    markDirty,
+    trackAutoSave,
+    handleManualSave
+  } = useManualSave({ enabled: !!canEdit });
+
+  const saveDeviationById = (devId) => {
+    const item = deviationsRef.current.find(x => x._id === devId);
+    if (!item) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`https://api.perpetualsolutions.co.in/api/deviations/${devId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        guidewords: item.guidewords || '',
+        parameter: item.parameter || '',
+        processFlowMaterial: item.processFlowMaterial || '',
+        locationFrom: item.locationFrom || '',
+        locationTo: item.locationTo || '',
+        deviationAuto: item.deviationAuto || '',
+        customData: item.customData || {}
+      })
+    });
+  };
+
   const handleCellChange = (id, field, value, isCustom = false) => {
-    setDeviations(prev => prev.map(dev => {
-      if (dev._id === id) {
-        if (isCustom) {
-          const newData = { ...(dev.customData || {}) };
-          newData[field] = value;
-          return { ...dev, customData: newData };
+    setDeviations(prev => {
+      const next = prev.map(dev => {
+        if (dev._id === id) {
+          if (isCustom) {
+            const newData = { ...(dev.customData || {}) };
+            newData[field] = value;
+            return { ...dev, customData: newData };
+          }
+          return { ...dev, [field]: value };
         }
-        return { ...dev, [field]: value };
-      }
-      return dev;
-    }));
+        return dev;
+      });
+      deviationsRef.current = next;
+      return next;
+    });
+    markDirty(`dev:${id}`, () => saveDeviationById(id));
   };
 
   const handleBlur = async (id, field, value, isCustom = false) => {
     try {
       const token = localStorage.getItem('token');
-      const item = deviations.find(x => x._id === id);
+      const item = deviationsRef.current.find(x => x._id === id);
       if (!item) return;
 
       let payload = {};
@@ -114,14 +158,16 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
         payload[field] = value;
       }
 
-      await fetch(`https://api.perpetualsolutions.co.in/api/deviations/${id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(payload)
-      });
+      await trackAutoSave(`dev:${id}`, () =>
+        fetch(`https://api.perpetualsolutions.co.in/api/deviations/${id}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify(payload)
+        })
+      );
     } catch (error) {
       console.error('Failed to save:', error);
     }
@@ -307,6 +353,16 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
         </div>
 
         <div className="nodes-toolbar">
+          {canEdit && (
+            <ManualSaveButton
+              saveState={saveState}
+              dirtyCount={dirtyCount}
+              lastSavedAt={lastSavedAt}
+              saveError={saveError}
+              onSave={handleManualSave}
+              compact
+            />
+          )}
           {canEdit && <button className="toolbar-btn" onClick={() => setIsModalOpen(true)} title="Add Deviation">
             <span className="icon-plus">⊕</span>
           </button>}

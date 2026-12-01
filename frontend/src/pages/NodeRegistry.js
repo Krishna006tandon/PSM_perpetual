@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import AddNodeModal from '../components/AddNodeModal';
 import ManageColumnsModal from '../components/ManageColumnsModal';
 import { getApiUrl } from '../utils/apiConfig';
+import { useManualSave } from '../utils/useManualSave';
+import ManualSaveButton from '../components/ManualSaveButton';
 import './NodeRegistry.css';
 
 const API_BASE = getApiUrl();
@@ -91,24 +93,64 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     fetchNodes();
   }, [study._id]);
 
+  const nodesRef = useRef([]);
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
+
+  const {
+    saveState,
+    dirtyCount,
+    lastSavedAt,
+    saveError,
+    markDirty,
+    trackAutoSave,
+    handleManualSave
+  } = useManualSave({ enabled: !!canEdit });
+
+  const saveNodeById = (nodeId) => {
+    const node = nodesRef.current.find(n => n._id === nodeId);
+    if (!node) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`${API_BASE}/api/nodes/${nodeId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        nodeNumber: node.nodeNumber || '',
+        description: node.description || '',
+        intention: node.intention || '',
+        boundary: node.boundary || '',
+        customData: node.customData || {}
+      })
+    });
+  };
+
   const handleCellChange = (id, field, value, isCustom = false) => {
-    setNodes(prevNodes => prevNodes.map(node => {
-      if (node._id === id) {
-        if (isCustom) {
-          const newData = { ...(node.customData || {}) };
-          newData[field] = value;
-          return { ...node, customData: newData };
+    setNodes(prevNodes => {
+      const next = prevNodes.map(node => {
+        if (node._id === id) {
+          if (isCustom) {
+            const newData = { ...(node.customData || {}) };
+            newData[field] = value;
+            return { ...node, customData: newData };
+          }
+          return { ...node, [field]: value };
         }
-        return { ...node, [field]: value };
-      }
-      return node;
-    }));
+        return node;
+      });
+      nodesRef.current = next;
+      return next;
+    });
+    markDirty(`node:${id}`, () => saveNodeById(id));
   };
 
   const handleBlur = async (id, field, value, isCustom = false) => {
     try {
       const token = localStorage.getItem('token');
-      const node = nodes.find(n => n._id === id);
+      const node = nodesRef.current.find(n => n._id === id);
       if (!node) return;
       
       let payload = {};
@@ -119,14 +161,16 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         payload[field] = value;
       }
 
-      await fetch(`${API_BASE}/api/nodes/${id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(payload)
-      });
+      await trackAutoSave(`node:${id}`, () =>
+        fetch(`${API_BASE}/api/nodes/${id}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify(payload)
+        })
+      );
     } catch (error) {
       console.error('Failed to save node:', error);
     }
@@ -374,6 +418,16 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         </div>
 
         <div className="nodes-toolbar">
+          {canEdit && (
+            <ManualSaveButton
+              saveState={saveState}
+              dirtyCount={dirtyCount}
+              lastSavedAt={lastSavedAt}
+              saveError={saveError}
+              onSave={handleManualSave}
+              compact
+            />
+          )}
           {canEdit && (
             <button 
               className="toolbar-btn" 

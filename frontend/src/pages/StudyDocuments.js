@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import ManageColumnsModal from '../components/ManageColumnsModal';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import AddDocumentModal from '../components/AddDocumentModal';
+import { useManualSave } from '../utils/useManualSave';
+import ManualSaveButton from '../components/ManualSaveButton';
 import './StudyDocuments.css';
 
 const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}) => {
@@ -12,6 +14,21 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedRowId, setSelectedRowId] = useState(null);
+  const documentsRef = useRef([]);
+
+  useEffect(() => {
+    documentsRef.current = documents;
+  }, [documents]);
+
+  const {
+    saveState,
+    dirtyCount,
+    lastSavedAt,
+    saveError,
+    markDirty,
+    trackAutoSave,
+    handleManualSave
+  } = useManualSave({ enabled: !!canEdit });
   
 
   const fetchDocuments = async () => {
@@ -51,24 +68,50 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
     setIsModalOpen(false);
   };
 
+  const saveDocumentById = (docId) => {
+    const item = documentsRef.current.find(x => x._id === docId);
+    if (!item) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`https://api.perpetualsolutions.co.in/api/documents/${docId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        drawingId: item.drawingId || '',
+        revision: item.revision || '',
+        documentType: item.documentType || '',
+        description: item.description || '',
+        hyperlink: item.hyperlink || '',
+        customData: item.customData || {}
+      })
+    });
+  };
+
   const handleCellChange = (id, field, value, isCustom = false) => {
-    setDocuments(prev => prev.map(doc => {
-      if (doc._id === id) {
-        if (isCustom) {
-          const newData = { ...(doc.customData || {}) };
-          newData[field] = value;
-          return { ...doc, customData: newData };
+    setDocuments(prev => {
+      const next = prev.map(doc => {
+        if (doc._id === id) {
+          if (isCustom) {
+            const newData = { ...(doc.customData || {}) };
+            newData[field] = value;
+            return { ...doc, customData: newData };
+          }
+          return { ...doc, [field]: value };
         }
-        return { ...doc, [field]: value };
-      }
-      return doc;
-    }));
+        return doc;
+      });
+      documentsRef.current = next;
+      return next;
+    });
+    markDirty(`doc:${id}`, () => saveDocumentById(id));
   };
 
   const handleBlur = async (id, field, value, isCustom = false) => {
     try {
       const token = localStorage.getItem('token');
-      const item = documents.find(x => x._id === id);
+      const item = documentsRef.current.find(x => x._id === id);
       if (!item) return;
 
       let payload = {};
@@ -79,14 +122,16 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
         payload[field] = value;
       }
 
-      await fetch(`https://api.perpetualsolutions.co.in/api/documents/${id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(payload)
-      });
+      await trackAutoSave(`doc:${id}`, () =>
+        fetch(`https://api.perpetualsolutions.co.in/api/documents/${id}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify(payload)
+        })
+      );
     } catch (error) {
       console.error('Failed to save:', error);
     }
@@ -297,6 +342,16 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
         </div>
 
         <div className="docs-toolbar">
+          {canEdit && (
+            <ManualSaveButton
+              saveState={saveState}
+              dirtyCount={dirtyCount}
+              lastSavedAt={lastSavedAt}
+              saveError={saveError}
+              onSave={handleManualSave}
+              compact
+            />
+          )}
           {canEdit && <button className="toolbar-btn" onClick={() => setIsModalOpen(true)} title="Add Document">
             <span className="icon-plus">⊕</span>
           </button>}

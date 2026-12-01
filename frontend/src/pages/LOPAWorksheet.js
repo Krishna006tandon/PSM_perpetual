@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import ManageColumnsModal from '../components/ManageColumnsModal';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import TolerabilityMatrixModal, { getTolerabilityMatrix } from '../components/TolerabilityMatrixModal';
+import { useManualSave } from '../utils/useManualSave';
+import ManualSaveButton from '../components/ManualSaveButton';
 import {
   getLopaMapping,
   getScenarioText,
@@ -30,6 +32,21 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
     const stored = localStorage.getItem('lopa_column_preset');
     return (stored === 'advanced' || stored === 'haz360') ? 'advanced' : 'standard';
   });
+  const scenariosRef = useRef([]);
+
+  useEffect(() => {
+    scenariosRef.current = scenarios;
+  }, [scenarios]);
+
+  const {
+    saveState,
+    dirtyCount,
+    lastSavedAt,
+    saveError,
+    markDirty,
+    trackAutoSave,
+    handleManualSave
+  } = useManualSave({ enabled: !!canEdit });
 
   const handlePresetChange = (preset) => {
     setColumnPreset(preset);
@@ -177,73 +194,99 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
     }
   };
 
+  const saveLopaById = (scId) => {
+    const sc = scenariosRef.current.find(s => s._id === scId);
+    if (!sc) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`https://api.perpetualsolutions.co.in/api/scenarios/${scId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({ lopaData: sc.lopaData })
+    });
+  };
+
   const handleLopaChange = (id, field, value) => {
-    setScenarios(prev => prev.map(sc => {
-      if (sc._id === id) {
-        return {
-          ...sc,
-          lopaData: {
-            ...sc.lopaData,
-            [field]: value
-          }
-        };
-      }
-      return sc;
-    }));
+    setScenarios(prev => {
+      const next = prev.map(sc => {
+        if (sc._id === id) {
+          return {
+            ...sc,
+            lopaData: {
+              ...sc.lopaData,
+              [field]: value
+            }
+          };
+        }
+        return sc;
+      });
+      scenariosRef.current = next;
+      return next;
+    });
+    markDirty(`lopa:${id}`, () => saveLopaById(id));
   };
 
   const handleArrayChange = (id, arrayName, index, field, value) => {
-    setScenarios(prev => prev.map(sc => {
-      if (sc._id === id) {
-        const newArray = [...sc.lopaData[arrayName]];
-        newArray[index] = { ...newArray[index], [field]: value };
-        return {
-          ...sc,
-          lopaData: {
-            ...sc.lopaData,
-            [arrayName]: newArray
-          }
-        };
-      }
-      return sc;
-    }));
+    setScenarios(prev => {
+      const next = prev.map(sc => {
+        if (sc._id === id) {
+          const newArray = [...sc.lopaData[arrayName]];
+          newArray[index] = { ...newArray[index], [field]: value };
+          return {
+            ...sc,
+            lopaData: {
+              ...sc.lopaData,
+              [arrayName]: newArray
+            }
+          };
+        }
+        return sc;
+      });
+      scenariosRef.current = next;
+      return next;
+    });
+    markDirty(`lopa:${id}`, () => saveLopaById(id));
   };
 
   const addArrayItem = (id, arrayName, isIpl = false) => {
-    setScenarios(prev => prev.map(sc => {
-      if (sc._id === id) {
-        const newArray = [...sc.lopaData[arrayName]];
-        newArray.push(isIpl ? { no: '', description: '', credit: 1 } : { description: '', credit: 1 });
-        return { ...sc, lopaData: { ...sc.lopaData, [arrayName]: newArray } };
-      }
-      return sc;
-    }));
+    setScenarios(prev => {
+      const next = prev.map(sc => {
+        if (sc._id === id) {
+          const newArray = [...sc.lopaData[arrayName]];
+          newArray.push(isIpl ? { no: '', description: '', credit: 1 } : { description: '', credit: 1 });
+          return { ...sc, lopaData: { ...sc.lopaData, [arrayName]: newArray } };
+        }
+        return sc;
+      });
+      scenariosRef.current = next;
+      return next;
+    });
+    markDirty(`lopa:${id}`, () => saveLopaById(id));
   };
 
   const removeArrayItem = (id, arrayName, index) => {
-    setScenarios(prev => prev.map(sc => {
-      if (sc._id === id) {
-        const newArray = [...sc.lopaData[arrayName]];
-        newArray.splice(index, 1);
-        return { ...sc, lopaData: { ...sc.lopaData, [arrayName]: newArray } };
-      }
-      return sc;
-    }));
+    setScenarios(prev => {
+      const next = prev.map(sc => {
+        if (sc._id === id) {
+          const newArray = [...sc.lopaData[arrayName]];
+          newArray.splice(index, 1);
+          return { ...sc, lopaData: { ...sc.lopaData, [arrayName]: newArray } };
+        }
+        return sc;
+      });
+      scenariosRef.current = next;
+      return next;
+    });
+    markDirty(`lopa:${id}`, () => saveLopaById(id));
   };
 
   const handleBlur = async (id) => {
-    const sc = scenarios.find(s => s._id === id);
+    const sc = scenariosRef.current.find(s => s._id === id);
     if (!sc) return;
     try {
-      const token = localStorage.getItem('token');
-      await fetch(`https://api.perpetualsolutions.co.in/api/scenarios/${id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ lopaData: sc.lopaData })
-      });
+      await trackAutoSave(`lopa:${id}`, () => saveLopaById(id));
     } catch (e) {
       console.error('Failed to save LOPA data:', e);
     }
@@ -554,6 +597,15 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
         </div>
 
         <div className="dynamic-toolbar" style={{ padding: '0 30px 10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+          {canEdit && (
+            <ManualSaveButton
+              saveState={saveState}
+              dirtyCount={dirtyCount}
+              lastSavedAt={lastSavedAt}
+              saveError={saveError}
+              onSave={handleManualSave}
+            />
+          )}
           {canEdit && (
             <button className="btn-manage-columns" onClick={() => setIsManageColumnsOpen(true)}>
               <span className="icon">◫</span> MANAGE COLUMNS

@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import ManageColumnsModal from '../components/ManageColumnsModal';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
+import { useManualSave } from '../utils/useManualSave';
+import ManualSaveButton from '../components/ManualSaveButton';
 import './DynamicRegistry.css';
 
 const ActionTrackingRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit }) => {
@@ -18,6 +20,21 @@ const ActionTrackingRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
+  const scenariosRef = useRef([]);
+
+  useEffect(() => {
+    scenariosRef.current = scenarios;
+  }, [scenarios]);
+
+  const {
+    saveState,
+    dirtyCount,
+    lastSavedAt,
+    saveError,
+    markDirty,
+    trackAutoSave,
+    handleManualSave
+  } = useManualSave({ enabled: canEdit !== false });
 
   useEffect(() => {
     fetchData();
@@ -95,29 +112,48 @@ const ActionTrackingRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
     }
   };
 
+  const saveActionScenarioById = (scId) => {
+    const latest = scenariosRef.current.find(s => s._id === scId);
+    if (!latest) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`https://api.perpetualsolutions.co.in/api/scenarios/${scId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        additionalProtection: latest.additionalProtection || '',
+        status: latest.status || '',
+        remarks: latest.remarks || '',
+        actionTrackingData: latest.actionTrackingData || {}
+      })
+    });
+  };
+
   const handleCellChange = (id, field, value, isCustom = false) => {
-    setScenarios(prev => prev.map(sc => {
-      if (sc._id === id) {
-        if (isCustom && (field === 'assignAction' || field === 'dueDate')) {
-          const newData = { ...(sc.actionTrackingData || {}) };
-          newData[field] = value;
-          return { ...sc, actionTrackingData: newData };
+    setScenarios(prev => {
+      const next = prev.map(sc => {
+        if (sc._id === id) {
+          if (isCustom) {
+            const newData = { ...(sc.actionTrackingData || {}) };
+            newData[field] = value;
+            return { ...sc, actionTrackingData: newData };
+          }
+          return { ...sc, [field]: value };
         }
-        if (isCustom) {
-          const newData = { ...(sc.actionTrackingData || {}) };
-          newData[field] = value;
-          return { ...sc, actionTrackingData: newData };
-        }
-        return { ...sc, [field]: value };
-      }
-      return sc;
-    }));
+        return sc;
+      });
+      scenariosRef.current = next;
+      return next;
+    });
+    markDirty(`action:${id}`, () => saveActionScenarioById(id));
   };
 
   const handleBlur = async (id, field, value, isCustom = false) => {
     try {
       const token = localStorage.getItem('token');
-      const sc = scenarios.find(s => s._id === id);
+      const sc = scenariosRef.current.find(s => s._id === id);
       if (!sc) return;
 
       let payload = {};
@@ -131,14 +167,16 @@ const ActionTrackingRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
         payload[field] = value;
       }
 
-      await fetch(`https://api.perpetualsolutions.co.in/api/scenarios/${id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(payload)
-      });
+      await trackAutoSave(`action:${id}`, () =>
+        fetch(`https://api.perpetualsolutions.co.in/api/scenarios/${id}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify(payload)
+        })
+      );
     } catch (error) {
       console.error('Failed to save scenario:', error);
     }
@@ -275,6 +313,15 @@ const ActionTrackingRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
             value={searchTerm} 
             onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }} 
           />
+          {canEdit !== false && (
+            <ManualSaveButton
+              saveState={saveState}
+              dirtyCount={dirtyCount}
+              lastSavedAt={lastSavedAt}
+              saveError={saveError}
+              onSave={handleManualSave}
+            />
+          )}
           <button 
             className="btn-manage-columns" 
             onClick={() => onNavigate('recommendations')}

@@ -6,6 +6,9 @@ import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import ReportSettingsModal from '../components/ReportSettingsModal';
 import AddRecommendationModal from '../components/AddRecommendationModal';
 import { sortStudyScenarios, buildStudyRecommendationRegistry, normalizeRecText } from '../utils/recommendationUtils';
+import { exportRecommendationsOnlyPDF } from '../utils/recommendationReportUtils';
+import { useManualSave } from '../utils/useManualSave';
+import ManualSaveButton from '../components/ManualSaveButton';
 
 import * as XLSX from 'xlsx';
 import './PHAWorksheet.css';
@@ -311,6 +314,18 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   const [selectedNodeId, setSelectedNodeId] = useState('');
   const pendingSavesRef = useRef(new Set());
   const tableRef = useRef(null);
+  const scenariosRef = useRef([]);
+  const nodesRef = useRef([]);
+
+  const {
+    saveState,
+    dirtyCount,
+    lastSavedAt,
+    saveError,
+    markDirty,
+    trackAutoSave,
+    handleManualSave
+  } = useManualSave({ enabled: !!canEdit });
 
   const [columnWidths, setColumnWidths] = useState(() => {
     try {
@@ -478,13 +493,10 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   };
 
   const navigateAfterFlushing = async (tab) => {
-    if (document.activeElement && typeof document.activeElement.blur === 'function') {
-      document.activeElement.blur();
-    }
+    await handleManualSave();
     if (study?._id && selectedNodeId) {
       try { localStorage.setItem(`pha_last_node_${study._id}`, selectedNodeId); } catch (e) {}
     }
-    await new Promise(resolve => setTimeout(resolve, 0));
     if (pendingSavesRef.current.size > 0) {
       await Promise.allSettled(Array.from(pendingSavesRef.current));
     }
@@ -499,6 +511,12 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     }
   }, [study?._id, selectedNodeId]);
   const [scenarios, setScenarios] = useState([]);
+  useEffect(() => {
+    scenariosRef.current = scenarios;
+  }, [scenarios]);
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalInitialData] = useState({ deviationId: '', causeId: '' });
@@ -1312,7 +1330,46 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     );
   };
 
+  const buildScenarioSavePayload = (sc) => ({
+    consequenceCategory: sc.consequenceCategory || '',
+    consequencesImmediate: sc.consequencesImmediate || '',
+    consequencesUltimate: sc.consequencesUltimate || '',
+    inherentRiskS: sc.inherentRiskS || '',
+    inherentRiskL: sc.inherentRiskL || '',
+    inherentRiskRR: sc.inherentRiskRR || '',
+    presentProtection: sc.presentProtection || '',
+    safeguardType: sc.safeguardType || '',
+    mitigatedRiskS: sc.mitigatedRiskS || '',
+    mitigatedRiskL: sc.mitigatedRiskL || '',
+    mitigatedRiskRR: sc.mitigatedRiskRR || '',
+    residualRiskS: sc.residualRiskS || '',
+    residualRiskL: sc.residualRiskL || '',
+    residualRiskRR: sc.residualRiskRR || '',
+    additionalProtection: sc.additionalProtection || '',
+    additionalProtectionType: sc.additionalProtectionType || '',
+    recommendationNo: sc.recommendationNo || '',
+    remarks: sc.remarks || '',
+    remarksColor: sc.remarksColor || '',
+    status: sc.status || '',
+    riskData: sc.riskData || {}
+  });
+
+  const saveScenarioById = (scenarioId) => {
+    const latest = scenariosRef.current.find(s => s._id === scenarioId);
+    if (!latest) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`${API_BASE}/api/scenarios/${scenarioId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify(buildScenarioSavePayload(latest))
+    });
+  };
+
   const handleCellChange = (id, field, value) => {
+    const affectedIds = [];
     setScenarios(prev => {
       const targetSc = prev.find(s => s._id === id);
       const isConsGroupField = ['consequenceCategory', 'consequencesImmediate', 'consequencesUltimate', 'inherentRiskS', 'inherentRiskL', 'mitigatedRiskS', 'mitigatedRiskL', 'residualRiskS', 'residualRiskL'].includes(field);
@@ -1323,8 +1380,9 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       const targetRecGroupId = (isRecGroupField && targetSc?.recommendationGroupId) ? targetSc.recommendationGroupId : null;
       const hasRecInGroup = hasRecommendationForConsGroup(prev, targetConsGroupId, id);
 
-      return prev.map(sc => {
+      const nextList = prev.map(sc => {
         if (sc._id === id || (targetConsGroupId && sc.consequenceGroupId === targetConsGroupId) || (targetSafeGroupId && sc.safeguardGroupId === targetSafeGroupId) || (targetRecGroupId && sc.recommendationGroupId === targetRecGroupId)) {
+          affectedIds.push(sc._id);
           const updatedSc = { ...sc, [field]: value };
           
           if (field === 'inherentRiskS' || field === 'inherentRiskL') {
@@ -1405,6 +1463,12 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         }
         return sc;
       });
+      scenariosRef.current = nextList;
+      return nextList;
+    });
+    const idsToMark = affectedIds.length > 0 ? affectedIds : [id];
+    idsToMark.forEach((scId) => {
+      markDirty(`scenario:${scId}`, () => saveScenarioById(scId));
     });
   };
 
@@ -1502,15 +1566,17 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       else if (targetSafeGroupId) scenariosToUpdate = scenarios.filter(s => s.safeguardGroupId === targetSafeGroupId);
       else if (targetRecGroupId) scenariosToUpdate = scenarios.filter(s => s.recommendationGroupId === targetRecGroupId);
 
-      await trackSave(Promise.all(scenariosToUpdate.map(sc => 
-        fetch(`${API_BASE}/api/scenarios/${sc._id}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify(payload)
-        })
+      await trackSave(Promise.all(scenariosToUpdate.map(sc =>
+        trackAutoSave(`scenario:${sc._id}`, () =>
+          fetch(`${API_BASE}/api/scenarios/${sc._id}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify(payload)
+          })
+        )
       )));
     } catch (error) {
       console.error('Failed to save scenario:', error);
@@ -3092,14 +3158,38 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     }
   };
 
+  const saveDeviationById = (deviationId) => {
+    const match = scenariosRef.current.find(sc => sc.deviationId?._id === deviationId);
+    const dev = match?.deviationId;
+    if (!dev) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`${API_BASE}/api/deviations/${deviationId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({
+        guidewords: dev.guidewords || '',
+        parameter: dev.parameter || '',
+        processFlowMaterial: dev.processFlowMaterial || '',
+        locationFrom: dev.locationFrom || '',
+        locationTo: dev.locationTo || '',
+        deviationAuto: dev.deviationAuto || ''
+      })
+    });
+  };
+
   const handleDeviationFieldChange = (deviationId, field, value) => {
     if (!deviationId) return;
-    setScenarios(prev => prev.map(sc => {
-      if (sc.deviationId?._id === deviationId) {
-        return { ...sc, deviationId: { ...sc.deviationId, [field]: value } };
-      }
-      return sc;
-    }));
+    setScenarios(prev => {
+      const next = prev.map(sc => {
+        if (sc.deviationId?._id === deviationId) {
+          return { ...sc, deviationId: { ...sc.deviationId, [field]: value } };
+        }
+        return sc;
+      });
+      scenariosRef.current = next;
+      return next;
+    });
+    markDirty(`deviation:${deviationId}`, () => saveDeviationById(deviationId));
   };
 
   const handleDeviationFieldBlur = async (deviationId, field, value) => {
@@ -3107,11 +3197,13 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     try {
       const token = localStorage.getItem('token');
       const apiUrl = API_BASE;
-      await trackSave(fetch(`${apiUrl}/api/deviations/${deviationId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ [field]: value })
-      }));
+      await trackSave(trackAutoSave(`deviation:${deviationId}`, () =>
+        fetch(`${apiUrl}/api/deviations/${deviationId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({ [field]: value })
+        })
+      ));
     } catch (error) {
       console.error(`Failed to save deviation ${field}:`, error);
     }
@@ -3125,25 +3217,48 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     handleDeviationFieldBlur(deviationId, 'deviationAuto', value);
   };
 
+  const saveCauseById = (causeId) => {
+    const match = scenariosRef.current.find(sc => sc.causeId?._id === causeId);
+    const cause = match?.causeId;
+    if (!cause) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`${API_BASE}/api/causes/${causeId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({
+        description: cause.description || '',
+        equipment: cause.equipment || '',
+        instrument: cause.instrument || ''
+      })
+    });
+  };
+
   const handleCauseFieldChange = (causeId, field, value) => {
     if (!causeId) return;
-    setScenarios(prev => prev.map(sc => {
-      if (sc.causeId?._id === causeId) {
-        return { ...sc, causeId: { ...sc.causeId, [field]: value } };
-      }
-      return sc;
-    }));
+    setScenarios(prev => {
+      const next = prev.map(sc => {
+        if (sc.causeId?._id === causeId) {
+          return { ...sc, causeId: { ...sc.causeId, [field]: value } };
+        }
+        return sc;
+      });
+      scenariosRef.current = next;
+      return next;
+    });
+    markDirty(`cause:${causeId}`, () => saveCauseById(causeId));
   };
 
   const handleCauseFieldBlur = async (causeId, field, value) => {
     if (!causeId) return;
     try {
       const token = localStorage.getItem('token');
-      await trackSave(fetch(`${API_BASE}/api/causes/${causeId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ [field]: value })
-      }));
+      await trackSave(trackAutoSave(`cause:${causeId}`, () =>
+        fetch(`${API_BASE}/api/causes/${causeId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({ [field]: value })
+        })
+      ));
     } catch (error) {
       console.error(`Failed to save cause ${field}:`, error);
     }
@@ -4537,6 +4652,51 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     }
   };
 
+  // Export Only Recommendations in standardized PDF format
+  const exportRecommendationsOnlyPDFHandler = async () => {
+    if (!study || !study._id) {
+      alert('Study not found.');
+      return;
+    }
+
+    try {
+      const apiUrl = API_BASE;
+      const token = localStorage.getItem('token');
+      const headers = { 'Authorization': `Bearer ${token}` };
+
+      const [scRes, colRes, nodeRes, rcRes] = await Promise.all([
+        fetch(`${apiUrl}/api/scenarios/${study._id}?hasRecommendations=true`, { headers }),
+        fetch(`${apiUrl}/api/columns/${study._id}/recommendations`, { headers }),
+        fetch(`${apiUrl}/api/nodes/${study._id}`, { headers }),
+        fetch(`${apiUrl}/api/risk-criteria/${study._id}`, { headers })
+      ]);
+
+      if (!scRes.ok) {
+        const errJson = await scRes.json().catch(() => ({}));
+        throw new Error(errJson.message || `Failed to fetch recommendations (HTTP ${scRes.status})`);
+      }
+
+      const recScenarios = await scRes.json();
+      const colData = colRes.ok ? await colRes.json() : { columns: [] };
+      const studyNodes = nodeRes.ok ? await nodeRes.json() : (nodes || []);
+      const activeCriteria = rcRes.ok ? await rcRes.json() : riskCriteria;
+
+      const sortedRecScenarios = sortStudyScenarios(recScenarios || [], studyNodes);
+      const { recNumberMap, uniqueRecommendations } = buildStudyRecommendationRegistry(sortedRecScenarios);
+
+      exportRecommendationsOnlyPDF({
+        study,
+        uniqueRecommendations,
+        recNumberMap,
+        riskCriteria: activeCriteria,
+        columns: colData.columns || []
+      });
+    } catch (e) {
+      console.error('Error generating recommendations-only PDF:', e);
+      alert(`⚠️ Recommendations PDF Generation Failed!\n\n${e.message}`);
+    }
+  };
+
   return (
     <StudyLayout activeTab="pha-worksheets" onBack={onBack} onNavigate={onNavigate} theme={theme} toggleTheme={toggleTheme}>
       <div className="pha-container-flush">
@@ -4585,17 +4745,34 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                     minHeight={48}
                     onChange={(e) => {
                       const val = e.target.value;
-                      setNodes(prev => prev.map(n => n._id === selectedNode._id ? { ...n, intention: val } : n));
+                      const nId = selectedNode._id;
+                      setNodes(prev => {
+                        const next = prev.map(n => n._id === nId ? { ...n, intention: val } : n);
+                        nodesRef.current = next;
+                        return next;
+                      });
+                      markDirty(`node:${nId}`, () => {
+                        const latestNode = nodesRef.current.find(n => n._id === nId);
+                        const token = localStorage.getItem('token');
+                        return fetch(`${API_BASE}/api/nodes/${nId}`, {
+                          method: 'PUT',
+                          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                          body: JSON.stringify({ intention: latestNode?.intention ?? val })
+                        });
+                      });
                     }}
                     onBlur={async (e) => {
                       const val = e.target.value;
+                      const nId = selectedNode._id;
                       try {
                         const token = localStorage.getItem('token');
-                        await fetch(`${API_BASE}/api/nodes/${selectedNode._id}`, {
-                          method: 'PUT',
-                          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                          body: JSON.stringify({ intention: val })
-                        });
+                        await trackSave(trackAutoSave(`node:${nId}`, () =>
+                          fetch(`${API_BASE}/api/nodes/${nId}`, {
+                            method: 'PUT',
+                            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                            body: JSON.stringify({ intention: val })
+                          })
+                        ));
                       } catch (err) {
                         console.error('Failed to update node intention:', err);
                       }
@@ -4644,6 +4821,15 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
 
         {/* Toolbar */}
         <div className="pha-toolbar-flush">
+          {canEdit && (
+            <ManualSaveButton
+              saveState={saveState}
+              dirtyCount={dirtyCount}
+              lastSavedAt={lastSavedAt}
+              saveError={saveError}
+              onSave={handleManualSave}
+            />
+          )}
           {canEdit && (
             <button className="toolbar-btn add-btn" onClick={handleQuickAddDeviation} disabled={!selectedNodeId}>
               <span style={{fontSize:'14px'}}>⊕</span> Add Deviation
@@ -4828,6 +5014,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           <button className="toolbar-btn" onClick={() => exportToCSV(false)} title="Export CSV" style={{fontSize: '12px'}}>📥 CSV</button>
           <button className="toolbar-btn" onClick={() => exportToPDF(false)} title="Export Current Node to PDF" style={{fontSize: '12px', fontWeight: '600', color: '#dc2626'}}>📥 PDF (Node)</button>
           <button className="toolbar-btn" onClick={() => exportToPDF(true)} title="Export All Nodes to PDF" style={{fontSize: '12px', fontWeight: '600', color: '#991b1b'}}>📥 PDF (All)</button>
+          <button className="toolbar-btn" onClick={exportRecommendationsOnlyPDFHandler} title="Export Only Recommendations to Formatted PDF" style={{fontSize: '12px', fontWeight: '600', color: '#0f766e'}}>📥 PDF (Reco)</button>
           <button 
             className={`toolbar-btn ${isFocusMode ? 'active' : ''}`} 
             onClick={() => {

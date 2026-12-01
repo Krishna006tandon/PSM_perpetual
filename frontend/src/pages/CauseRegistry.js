@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import ManageColumnsModal from '../components/ManageColumnsModal';
 import AddCauseModal from '../components/AddCauseModal';
+import { useManualSave } from '../utils/useManualSave';
+import ManualSaveButton from '../components/ManualSaveButton';
 import './CauseRegistry.css';
 
 const AutoResizeTextarea = ({ value, onChange, onBlur, disabled }) => {
@@ -84,24 +86,64 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
     fetchCauses();
   }, [study._id]);
 
+  const causesRef = useRef([]);
+  useEffect(() => {
+    causesRef.current = causes;
+  }, [causes]);
+
+  const {
+    saveState,
+    dirtyCount,
+    lastSavedAt,
+    saveError,
+    markDirty,
+    trackAutoSave,
+    handleManualSave
+  } = useManualSave({ enabled: !!canEdit });
+
+  const saveCauseById = (causeId) => {
+    const item = causesRef.current.find(x => x._id === causeId);
+    if (!item) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`https://api.perpetualsolutions.co.in/api/causes/${causeId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        description: item.description || '',
+        categoryType: item.categoryType || '',
+        sourceReference: item.sourceReference || '',
+        comments: item.comments || '',
+        customData: item.customData || {}
+      })
+    });
+  };
+
   const handleCellChange = (id, field, value, isCustom = false) => {
-    setCauses(prev => prev.map(cause => {
-      if (cause._id === id) {
-        if (isCustom) {
-          const newData = { ...(cause.customData || {}) };
-          newData[field] = value;
-          return { ...cause, customData: newData };
+    setCauses(prev => {
+      const next = prev.map(cause => {
+        if (cause._id === id) {
+          if (isCustom) {
+            const newData = { ...(cause.customData || {}) };
+            newData[field] = value;
+            return { ...cause, customData: newData };
+          }
+          return { ...cause, [field]: value };
         }
-        return { ...cause, [field]: value };
-      }
-      return cause;
-    }));
+        return cause;
+      });
+      causesRef.current = next;
+      return next;
+    });
+    markDirty(`cause:${id}`, () => saveCauseById(id));
   };
 
   const handleBlur = async (id, field, value, isCustom = false) => {
     try {
       const token = localStorage.getItem('token');
-      const item = causes.find(x => x._id === id);
+      const item = causesRef.current.find(x => x._id === id);
       if (!item) return;
 
       let payload = {};
@@ -112,14 +154,16 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
         payload[field] = value;
       }
 
-      await fetch(`https://api.perpetualsolutions.co.in/api/causes/${id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(payload)
-      });
+      await trackAutoSave(`cause:${id}`, () =>
+        fetch(`https://api.perpetualsolutions.co.in/api/causes/${id}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify(payload)
+        })
+      );
     } catch (error) {
       console.error('Failed to save:', error);
     }
@@ -303,6 +347,16 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
         </div>
 
         <div className="nodes-toolbar">
+          {canEdit && (
+            <ManualSaveButton
+              saveState={saveState}
+              dirtyCount={dirtyCount}
+              lastSavedAt={lastSavedAt}
+              saveError={saveError}
+              onSave={handleManualSave}
+              compact
+            />
+          )}
           {canEdit && (
 
             <button className="toolbar-btn" onClick={() => setIsModalOpen(true)} title="Add Row">

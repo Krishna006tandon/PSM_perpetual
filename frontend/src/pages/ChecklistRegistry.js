@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import ManageColumnsModal from '../components/ManageColumnsModal';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
+import { useManualSave } from '../utils/useManualSave';
+import ManualSaveButton from '../components/ManualSaveButton';
 import './DynamicRegistry.css';
 
 const API_BASE = (process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in').replace(/\/$/, '');
@@ -17,6 +19,21 @@ const ChecklistRegistry = ({ study, onBack, onNavigate, theme, toggleTheme, canE
   const [allStudies, setAllStudies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isManageColumnsOpen, setIsManageColumnsOpen] = useState(false);
+  const itemsRef = useRef([]);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  const {
+    saveState,
+    dirtyCount,
+    lastSavedAt,
+    saveError,
+    markDirty,
+    trackAutoSave,
+    handleManualSave
+  } = useManualSave({ enabled: !!canEdit });
 
   useEffect(() => {
     if (study && study._id) {
@@ -140,25 +157,49 @@ const ChecklistRegistry = ({ study, onBack, onNavigate, theme, toggleTheme, canE
     }
   };
 
+  const saveChecklistItemById = (itemId) => {
+    const item = itemsRef.current.find(it => it._id === itemId);
+    if (!item) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`${API_BASE}/api/studies/${study._id}/parking-checklist/${itemId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        quickNotes: item.quickNotes || '',
+        customData: { ...(item.customData || item.checklistData || {}) }
+      })
+    });
+  };
+
   const handleCellChange = (id, field, value) => {
-    setItems(prev => prev.map(item => {
-      if (item._id === id) {
-        if (field === 'quickNotes') {
-          return { ...item, quickNotes: value };
+    setItems(prev => {
+      const next = prev.map(item => {
+        if (item._id === id) {
+          if (field === 'quickNotes') {
+            return { ...item, quickNotes: value };
+          }
+          const newCustom = { ...(item.customData || item.checklistData || {}) };
+          newCustom[field] = value;
+          return { ...item, customData: newCustom, checklistData: newCustom };
         }
-        const newCustom = { ...(item.customData || item.checklistData || {}) };
-        newCustom[field] = value;
-        return { ...item, customData: newCustom, checklistData: newCustom };
-      }
-      return item;
-    }));
+        return item;
+      });
+      itemsRef.current = next;
+      return next;
+    });
+    if (canEdit) {
+      markDirty(`chk:${id}`, () => saveChecklistItemById(id));
+    }
   };
 
   const handleBlur = async (id, field, value) => {
     if (!canEdit) return;
     try {
       const token = localStorage.getItem('token');
-      const item = items.find(it => it._id === id);
+      const item = itemsRef.current.find(it => it._id === id);
       if (!item) return;
 
       const payload = {
@@ -169,14 +210,16 @@ const ChecklistRegistry = ({ study, onBack, onNavigate, theme, toggleTheme, canE
         payload.customData[field] = value;
       }
 
-      await fetch(`${API_BASE}/api/studies/${study._id}/parking-checklist/${id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(payload)
-      });
+      await trackAutoSave(`chk:${id}`, () =>
+        fetch(`${API_BASE}/api/studies/${study._id}/parking-checklist/${id}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify(payload)
+        })
+      );
     } catch (error) {
       console.error('Failed to update parking checklist item:', error);
     }
@@ -336,6 +379,15 @@ const ChecklistRegistry = ({ study, onBack, onNavigate, theme, toggleTheme, canE
         </div>
 
         <div className="dynamic-toolbar">
+          {canEdit && (
+            <ManualSaveButton
+              saveState={saveState}
+              dirtyCount={dirtyCount}
+              lastSavedAt={lastSavedAt}
+              saveError={saveError}
+              onSave={handleManualSave}
+            />
+          )}
           {canEdit && (
             <button className="btn-add-item" onClick={handleAddItem}>
               <span className="icon" style={{ fontSize: '15px' }}>+</span> ADD ITEM

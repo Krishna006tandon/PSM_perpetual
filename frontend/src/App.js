@@ -32,6 +32,7 @@ import DeveloperDashboard from './pages/DeveloperDashboard';
 import Auth from './components/Auth';
 
 import { getApiUrl } from './utils/apiConfig';
+import { flushBeforeAction } from './utils/saveCoordinator';
 
 const API_URL = getApiUrl();
 
@@ -165,7 +166,9 @@ function App() {
     setCurrentView('dashboard');
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    const ok = await flushBeforeAction('logout');
+    if (!ok) return;
     localStorage.removeItem('token');
     localStorage.removeItem('userFeatures');
     setIsAuthenticated(false);

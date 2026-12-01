@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import ManageColumnsModal from '../components/ManageColumnsModal';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
+import { useManualSave } from '../utils/useManualSave';
+import ManualSaveButton from '../components/ManualSaveButton';
 import './DynamicRegistry.css';
 
 const API_BASE = (process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in').replace(/\/$/, '');
@@ -20,6 +22,21 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
+  const scenariosRef = useRef([]);
+
+  useEffect(() => {
+    scenariosRef.current = scenarios;
+  }, [scenarios]);
+
+  const {
+    saveState,
+    dirtyCount,
+    lastSavedAt,
+    saveError,
+    markDirty,
+    trackAutoSave,
+    handleManualSave
+  } = useManualSave({ enabled: !!canEdit });
 
   useEffect(() => {
     fetchData();
@@ -97,14 +114,34 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
     }
   };
 
+  const saveSafeguardById = (scId) => {
+    const latest = scenariosRef.current.find(s => s._id === scId);
+    if (!latest) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`${API_BASE}/api/scenarios/${scId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        presentProtection: latest.presentProtection || '',
+        safeguardType: latest.safeguardType || '',
+        safeguardData: latest.safeguardData || {}
+      })
+    });
+  };
+
   const handleCellChange = (id, field, value, isCustom = false) => {
+    const affectedIds = [];
     setScenarios(prev => {
       const targetSc = prev.find(s => s._id === id);
       const targetSafeGroupId = (!isCustom && ['presentProtection', 'safeguardType'].includes(field) && targetSc?.safeguardGroupId)
         ? targetSc.safeguardGroupId
         : null;
-      return prev.map(sc => {
+      const next = prev.map(sc => {
         if (sc._id === id || (targetSafeGroupId && sc.safeguardGroupId === targetSafeGroupId)) {
+          affectedIds.push(sc._id);
           if (isCustom) {
             const newData = { ...(sc.safeguardData || {}) };
             newData[field] = value;
@@ -114,13 +151,17 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
         }
         return sc;
       });
+      scenariosRef.current = next;
+      return next;
     });
+    const ids = affectedIds.length > 0 ? affectedIds : [id];
+    ids.forEach((scId) => markDirty(`safe:${scId}`, () => saveSafeguardById(scId)));
   };
 
   const handleBlur = async (id, field, value, isCustom = false) => {
     try {
       const token = localStorage.getItem('token');
-      const sc = scenarios.find(s => s._id === id);
+      const sc = scenariosRef.current.find(s => s._id === id);
       if (!sc) return;
 
       let payload = {};
@@ -135,16 +176,20 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
         ? sc.safeguardGroupId
         : null;
       const targets = targetSafeGroupId
-        ? scenarios.filter(s => s.safeguardGroupId === targetSafeGroupId)
+        ? scenariosRef.current.filter(s => s.safeguardGroupId === targetSafeGroupId)
         : [sc];
-      await Promise.all(targets.map(item => fetch(`${API_BASE}/api/scenarios/${item._id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(payload)
-      })));
+      await Promise.all(targets.map(item =>
+        trackAutoSave(`safe:${item._id}`, () =>
+          fetch(`${API_BASE}/api/scenarios/${item._id}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify(payload)
+          })
+        )
+      ));
     } catch (error) {
       console.error('Failed to save scenario:', error);
     }
@@ -283,6 +328,15 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
             value={searchTerm} 
             onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }} 
           />
+          {canEdit && (
+            <ManualSaveButton
+              saveState={saveState}
+              dirtyCount={dirtyCount}
+              lastSavedAt={lastSavedAt}
+              saveError={saveError}
+              onSave={handleManualSave}
+            />
+          )}
           {canEdit && (
             <button className="btn-manage-columns" onClick={() => setIsManageColumnsOpen(true)}>
               <span className="icon">◫</span> MANAGE COLUMNS

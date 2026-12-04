@@ -3,6 +3,7 @@ const router = express.Router();
 const Node = require('../models/Node');
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
+const { sortNodes } = require('../utils/nodeSortHelper');
 
 // Apply auth middleware
 router.use(auth);
@@ -58,8 +59,8 @@ router.put('/:studyId/reorder', async (req, res) => {
 // GET all nodes for a specific study
 router.get('/:studyId', async (req, res) => {
   try {
-    const nodes = await Node.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1, createdAt: 1 });
-    res.json(nodes);
+    const rawNodes = await Node.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1, createdAt: 1 });
+    res.json(sortNodes(rawNodes));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -71,7 +72,7 @@ router.post('/:studyId', async (req, res) => {
     const { insertAfterNodeId, insertBeforeNodeId, insertIndex, ...nodeData } = req.body;
     
     // Fetch all existing nodes for this study ordered
-    const existingNodes = await Node.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1, createdAt: 1 });
+    const existingNodes = sortNodes(await Node.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1, createdAt: 1 }));
     
     let targetIndex = existingNodes.length; // Default: append at end
     
@@ -144,7 +145,7 @@ router.delete('/:id', async (req, res) => {
 
     // Re-index remaining nodes for this study
     if (deletedNode.studyId) {
-      const remainingNodes = await Node.find({ studyId: deletedNode.studyId }).sort({ order: 1, createdAt: 1 });
+      const remainingNodes = sortNodes(await Node.find({ studyId: deletedNode.studyId }).sort({ order: 1, createdAt: 1 }));
       const updateOps = remainingNodes.map((node, i) => 
         Node.findByIdAndUpdate(node._id, { order: i, nodeNumber: String(i + 1) })
       );
@@ -168,7 +169,7 @@ router.post('/:studyId/:nodeId/duplicate', async (req, res) => {
       return res.status(404).json({ message: 'Source node not found' });
     }
 
-    const existingNodes = await Node.find({ companyCode: req.user.companyCode, studyId }).sort({ order: 1, createdAt: 1 });
+    const existingNodes = sortNodes(await Node.find({ companyCode: req.user.companyCode, studyId }).sort({ order: 1, createdAt: 1 }));
     const sourceIdx = existingNodes.findIndex(n => String(n._id) === String(nodeId));
     const targetIdx = sourceIdx !== -1 ? sourceIdx + 1 : existingNodes.length;
 

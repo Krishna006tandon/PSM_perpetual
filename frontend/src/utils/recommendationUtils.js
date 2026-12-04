@@ -9,9 +9,36 @@ export const normalizeRecText = (txt) => {
 };
 
 /**
+ * Sorts study nodes consistently by numeric `order`, then natural/numeric
+ * `nodeNumber` (so "2" comes before "10"), then `createdAt` / `_id`.
+ */
+export const compareNodes = (a, b) => {
+  const orderA = typeof a?.order === 'number' ? a.order : Number.MAX_SAFE_INTEGER;
+  const orderB = typeof b?.order === 'number' ? b.order : Number.MAX_SAFE_INTEGER;
+  if (orderA !== orderB) return orderA - orderB;
+
+  const numA = (a?.nodeNumber ?? '').toString().trim();
+  const numB = (b?.nodeNumber ?? '').toString().trim();
+  if (numA && numB) {
+    const cmp = numA.localeCompare(numB, undefined, { numeric: true, sensitivity: 'base' });
+    if (cmp !== 0) return cmp;
+  } else if (numA || numB) {
+    return numA ? -1 : 1;
+  }
+
+  const timeA = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+  const timeB = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+  if (timeA !== timeB) return timeA - timeB;
+
+  return String(a?._id || '').localeCompare(String(b?._id || ''));
+};
+
+export const sortNodes = (nodes = []) => [...(nodes || [])].sort(compareNodes);
+
+/**
  * Sorts scenarios across all nodes of a study in the exact visual sequence
  * as seen on the PHA Worksheet:
- * 1. Node sequence (node.order or nodes array index)
+ * 1. Node sequence (sorted by order, natural nodeNumber, createdAt)
  * 2. Within each node:
  *    a. Deviation sequence (first appearance index in node's scenarios)
  *    b. Cause sequence (first appearance index in deviation's scenarios)
@@ -22,11 +49,12 @@ export const normalizeRecText = (txt) => {
 export const sortStudyScenarios = (scenarios = [], nodes = []) => {
   if (!scenarios || scenarios.length === 0) return [];
 
-  // Build node order map
+  // Build node order map using sorted node sequence so equal `order` values still follow natural nodeNumber
+  const sortedNodes = sortNodes(nodes);
   const nodeOrderMap = new Map();
-  (nodes || []).forEach((n, idx) => {
+  sortedNodes.forEach((n, idx) => {
     const id = String(n._id || n);
-    nodeOrderMap.set(id, typeof n.order === 'number' ? n.order : idx);
+    nodeOrderMap.set(id, idx);
   });
 
   // Group scenarios by node
@@ -41,8 +69,8 @@ export const sortStudyScenarios = (scenarios = [], nodes = []) => {
 
   // Sort node IDs based on nodeOrderMap
   const sortedNodeIds = Array.from(scenariosByNode.keys()).sort((a, b) => {
-    const oA = nodeOrderMap.has(a) ? nodeOrderMap.get(a) : 9999;
-    const oB = nodeOrderMap.has(b) ? nodeOrderMap.get(b) : 9999;
+    const oA = nodeOrderMap.has(a) ? nodeOrderMap.get(a) : Number.MAX_SAFE_INTEGER;
+    const oB = nodeOrderMap.has(b) ? nodeOrderMap.get(b) : Number.MAX_SAFE_INTEGER;
     return oA - oB;
   });
 

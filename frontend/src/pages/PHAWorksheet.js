@@ -5,7 +5,7 @@ import AutocompleteTextarea from '../components/AutocompleteTextarea';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import ReportSettingsModal from '../components/ReportSettingsModal';
 import AddRecommendationModal from '../components/AddRecommendationModal';
-import { sortStudyScenarios, buildStudyRecommendationRegistry, normalizeRecText } from '../utils/recommendationUtils';
+import { sortNodes, sortStudyScenarios, buildStudyRecommendationRegistry, normalizeRecText } from '../utils/recommendationUtils';
 import { exportRecommendationsOnlyPDF } from '../utils/recommendationReportUtils';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
@@ -3457,7 +3457,8 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         });
         if (!res.ok) throw new Error('Failed to fetch full study data');
         const fullData = await res.json();
-        rowsToExport = fullData.scenarios || [];
+        const sortedFullNodes = sortNodes(fullData.nodes || nodes || []);
+        rowsToExport = sortStudyScenarios(fullData.scenarios || [], sortedFullNodes);
       } else {
         rowsToExport = processedScenarios;
       }
@@ -3468,6 +3469,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       let causeCounter = 0;
       let consCounter = 0;
       let safeCounter = 0;
+      let lastNodeId = null;
       let lastDevId = null;
       let lastCauseId = null;
       let lastConsKey = null;
@@ -3480,6 +3482,17 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       };
 
       rowsToExport.forEach((sc, idx) => {
+        const curNodeId = sc.nodeId?._id ? String(sc.nodeId._id) : (sc.nodeId ? String(sc.nodeId) : null);
+        if (exportAll && curNodeId !== lastNodeId) {
+          lastNodeId = curNodeId;
+          devCounter = 0;
+          causeCounter = 0;
+          consCounter = 0;
+          safeCounter = 0;
+          lastDevId = null;
+          lastCauseId = null;
+          lastConsKey = null;
+        }
         const curDevId = sc.deviationId?._id ? String(sc.deviationId._id) : (sc.deviationId ? String(sc.deviationId) : null);
         const curCauseId = sc.causeId?._id ? String(sc.causeId._id) : (sc.causeId ? String(sc.causeId) : null);
         const consKey = sc.consequenceGroupId || String(sc._id);
@@ -3593,7 +3606,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         }
         const full = await res.json();
         exportData = full.scenarios || [];
-        studyNodes = full.nodes || nodes || [];
+        studyNodes = sortNodes(full.nodes || nodes || []);
         if (full.riskCriteria) activeCriteria = full.riskCriteria;
       } else {
         exportData = processedScenarios || [];
@@ -4181,7 +4194,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
 
 
 
-      const allStudyNodes = data.nodes || nodes || [];
+      const allStudyNodes = sortNodes(data.nodes || nodes || []);
       const nodesToExport = (exportAll || !selectedNodeId)
         ? allStudyNodes
         : allStudyNodes.filter(n => String(n._id) === String(selectedNodeId));
@@ -4198,8 +4211,8 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           startY: 80,
           theme: 'grid',
           head: [['Node #', 'Title', 'Description', 'Intention', 'Drawings / References']],
-          body: data.nodes.map((n, i) => [
-            n.nodeNumber || n.order || String(i + 1),
+          body: finalNodes.map((n, i) => [
+            n.nodeNumber || String(i + 1),
             n.nodeTitle || n.description || '',
             n.description || '',
             n.intention || '',
@@ -4212,7 +4225,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       }
 
       // Pre-compute unified recommendation numbering across all nodes for report fidelity
-      const sortedPdfScenarios = sortStudyScenarios(data.scenarios || [], data.nodes || nodes);
+      const sortedPdfScenarios = sortStudyScenarios(data.scenarios || [], allStudyNodes);
       const pdfRegistry = buildStudyRecommendationRegistry(sortedPdfScenarios);
       const studyRecMap = pdfRegistry.studyRecMap;
 
@@ -4227,7 +4240,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           doc.setFontSize(18);
           doc.setTextColor(255, 255, 255);
 
-          const nodeNum = node.nodeNumber || node.order || String(nodeIdx + 1);
+          const nodeNum = node.nodeNumber || String(nodeIdx + 1);
           const nodeDesc = node.description || '';
           const nodeTitleText = nodeDesc.toLowerCase().startsWith('node')
             ? nodeDesc
@@ -4259,30 +4272,11 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
             { content: 'RR', styles: { halign: 'center' } }
           ]];
 
-          const nodeScenarios = (data.scenarios || []).filter(s => {
+          const rawNodeScenarios = (data.scenarios || []).filter(s => {
             const sNodeId = s.nodeId?._id ? String(s.nodeId._id) : (s.nodeId ? String(s.nodeId) : '');
             return sNodeId === String(node._id);
           });
-          
-          nodeScenarios.sort((a, b) => {
-            const devA = a.deviationId?._id ? String(a.deviationId._id) : (a.deviationId ? String(a.deviationId) : '');
-            const devB = b.deviationId?._id ? String(b.deviationId._id) : (b.deviationId ? String(b.deviationId) : '');
-            if (devA !== devB) return devA.localeCompare(devB);
-            
-            const causeA = a.causeId?._id ? String(a.causeId._id) : (a.causeId ? String(a.causeId) : '');
-            const causeB = b.causeId?._id ? String(b.causeId._id) : (b.causeId ? String(b.causeId) : '');
-            if (causeA !== causeB) return causeA.localeCompare(causeB);
-            
-            const orderA = typeof a.order === 'number' ? a.order : 0;
-            const orderB = typeof b.order === 'number' ? b.order : 0;
-            if (orderA !== orderB) return orderA - orderB;
-
-            const consA = a.consequenceGroupId || '';
-            const consB = b.consequenceGroupId || '';
-            if (consA !== consB) return consA.localeCompare(consB);
-            
-            return (a._id || '').localeCompare(b._id || '');
-          });
+          const nodeScenarios = sortStudyScenarios(rawNodeScenarios, [node]);
 
           // Consolidate consequence group level risks so multi-safeguard rows cleanly inherit group values
           const consGroupMap = {};
@@ -4382,9 +4376,10 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
             }
             const safe = formatWithNumber(safeNum, s.presentProtection);
 
-            const recKey = normalizeRecText(s.additionalProtection);
+            const trimmedRec = (s.additionalProtection || '').trim();
+            const recKey = normalizeRecText(trimmedRec);
             const recNum = studyRecMap.get(recKey) || s.recommendationNo || '';
-            const rec = s.additionalProtection ? (recNum ? `[${recNum}] ${s.additionalProtection}` : s.additionalProtection) : '';
+            const rec = trimmedRec ? (recNum ? `[${recNum}] ${trimmedRec}` : trimmedRec) : '';
 
             const iS = isSameCons ? '' : (g.iS || '');
             const iL = isSameCons ? '' : (g.iL || '');
@@ -4499,7 +4494,18 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       doc.text("Recommendation Register", 40, 38);
 
       // Build unified deduplicated recommendation list across the entire study
-      const sortedAllScenarios = sortStudyScenarios(data.scenarios || [], data.nodes || nodes);
+      const sortedAllScenarios = sortStudyScenarios(data.scenarios || [], allStudyNodes);
+
+      const calcPdfScore = (sVal, lVal) => {
+        const s = parseInt(sVal);
+        const l = parseInt(lVal);
+        if (isNaN(s) || isNaN(l) || !s || !l) return '';
+        if (activeRiskCriteria?.matrixCells) {
+          const cell = activeRiskCriteria.matrixCells.find(c => String(c.severityLevel) === String(s) && String(c.likelihoodLevel) === String(l));
+          if (cell && cell.score) return String(cell.score);
+        }
+        return String(s * l);
+      };
 
       const uniqueRecsMap = new Map();
       let pdfRecCounter = 1;
@@ -4513,7 +4519,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
             const recNo = `R${pdfRecCounter++}`;
             const resS = s.residualRiskS || '';
             const resL = s.residualRiskL || '';
-            const resRR = s.residualRiskRR || ((resS && resL) ? calculateRiskScore(resS, resL) : '');
+            const resRR = s.residualRiskRR || ((resS && resL) ? calcPdfScore(resS, resL) : '');
 
             uniqueRecsMap.set(key, {
               recNo,
@@ -4521,10 +4527,10 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
               nodes: [nodeDesc],
               iS: s.inherentRiskS || '',
               iL: s.inherentRiskL || '',
-              iRR: s.inherentRiskRR || (s.inherentRiskS && s.inherentRiskL ? String(parseInt(s.inherentRiskS) * parseInt(s.inherentRiskL)) : ''),
+              iRR: s.inherentRiskRR || ((s.inherentRiskS && s.inherentRiskL) ? calcPdfScore(s.inherentRiskS, s.inherentRiskL) : ''),
               mS: s.mitigatedRiskS || '',
               mL: s.mitigatedRiskL || '',
-              mRR: s.mitigatedRiskRR || (s.mitigatedRiskS && s.mitigatedRiskL ? String(parseInt(s.mitigatedRiskS) * parseInt(s.mitigatedRiskL)) : ''),
+              mRR: s.mitigatedRiskRR || ((s.mitigatedRiskS && s.mitigatedRiskL) ? calcPdfScore(s.mitigatedRiskS, s.mitigatedRiskL) : ''),
               rS: resS,
               rL: resL,
               rRR: resRR,

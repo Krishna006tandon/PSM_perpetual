@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import './StudyOverview.css';
 import StudyLayout from '../components/StudyLayout';
+import { sortNodes, sortStudyScenarios } from '../utils/recommendationUtils';
 
 const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate }) => {
   const [isEditing, setIsEditing] = useState(false);
@@ -176,6 +177,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
       let causeCounter = 0;
       let consCounter = 0;
       let safeCounter = 0;
+      let lastNodeId = null;
       let lastDevId = null;
       let lastCauseId = null;
       let lastConsKey = null;
@@ -187,7 +189,21 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
         return num ? `${num} ${cleaned}` : cleaned;
       };
 
-      (data.scenarios || []).forEach((sc, idx) => {
+      const sortedNodes = sortNodes(data.nodes || []);
+      const sortedScenarios = sortStudyScenarios(data.scenarios || [], sortedNodes);
+
+      sortedScenarios.forEach((sc, idx) => {
+        const curNodeId = sc.nodeId?._id ? String(sc.nodeId._id) : (sc.nodeId ? String(sc.nodeId) : null);
+        if (curNodeId !== lastNodeId) {
+          lastNodeId = curNodeId;
+          devCounter = 0;
+          causeCounter = 0;
+          consCounter = 0;
+          safeCounter = 0;
+          lastDevId = null;
+          lastCauseId = null;
+          lastConsKey = null;
+        }
         const curDevId = sc.deviationId?._id ? String(sc.deviationId._id) : (sc.deviationId ? String(sc.deviationId) : null);
         const curCauseId = sc.causeId?._id ? String(sc.causeId._id) : (sc.causeId ? String(sc.causeId) : null);
         const consKey = sc.consequenceGroupId || String(sc._id);
@@ -268,6 +284,9 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
       if (!res.ok) throw new Error('Failed to fetch full study data');
       const data = await res.json();
 
+      const sortedNodes = sortNodes(data.nodes || []);
+      const sortedScenarios = sortStudyScenarios(data.scenarios || [], sortedNodes);
+
       const riskCriteria = data.riskCriteria;
       const getRiskColor = (s, l) => {
         if (!s || !l || !riskCriteria) return 'transparent';
@@ -336,7 +355,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
               <tr><th>NODE #</th><th>TITLE / DESCRIPTION</th><th>DESIGN INTENTION</th><th>BOUNDARY</th></tr>
             </thead>
             <tbody>
-              ${(data.nodes || []).map((n, i) => `
+              ${sortedNodes.map((n, i) => `
                 <tr>
                   <td align="center"><b>${n.nodeNumber || i + 1}</b></td>
                   <td><b>${n.description || ''}</b></td>
@@ -388,10 +407,18 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
         return num ? `${num} ${cleaned}` : cleaned;
       };
 
-      (data.scenarios || []).forEach((sc, idx) => {
+      sortedScenarios.forEach((sc, idx) => {
         const nodeDesc = sc.nodeId?.description || 'General Node';
-        if (sc.nodeId?._id !== lastNodeId) {
-          lastNodeId = sc.nodeId?._id;
+        const curNodeId = sc.nodeId?._id ? String(sc.nodeId._id) : (sc.nodeId ? String(sc.nodeId) : null);
+        if (curNodeId !== lastNodeId) {
+          lastNodeId = curNodeId;
+          devCounter = 0;
+          causeCounter = 0;
+          consCounter = 0;
+          safeCounter = 0;
+          lastDevId = null;
+          lastCauseId = null;
+          lastConsKey = null;
           tableHtml += `
             <tr class="node-header">
               <td colspan="17">📁 NODE: ${nodeDesc}</td>

@@ -316,6 +316,8 @@ router.delete('/:id/parking-checklist/:itemId', async (req, res) => {
   }
 });
 
+const { sortNodes } = require('../utils/nodeSortHelper');
+
 // GET full export data for a study
 router.get('/:id/full-export-data', async (req, res) => {
   try {
@@ -339,10 +341,11 @@ router.get('/:id/full-export-data', async (req, res) => {
     const sessions = await Session.find({ studyId }).sort({ date: 1 }).lean();
     const revisions = await StudyRevision.find({ studyId }).sort({ revision: 1 }).lean();
     const documents = await StudyDocument.find({ studyId }).lean();
-    const nodes = await Node.find({ studyId })
-      .select('nodeNumber description intention boundary drawings order')
-      .sort({ nodeNumber: 1, order: 1 })
+    const rawNodes = await Node.find({ studyId })
+      .select('nodeNumber description intention boundary drawings order createdAt')
+      .sort({ order: 1, createdAt: 1 })
       .lean();
+    const nodes = sortNodes(rawNodes);
 
     const scenarioFilter = { studyId };
     if (req.query.nodeId) {
@@ -352,7 +355,7 @@ router.get('/:id/full-export-data', async (req, res) => {
     const scenarios = await Scenario.find(scenarioFilter)
       .select('-safeguardData -recommendationData -riskData -checklistData -actionTrackingData -lopaData')
       .populate('nodeId', 'nodeNumber description order')
-      .populate('deviationId', 'deviationAuto parameter processFlowMaterial locationFrom locationTo')
+      .populate('deviationId', 'deviationAuto guidewords parameter processFlowMaterial locationFrom locationTo')
       .populate('causeId', 'description')
       .sort({ order: 1 })
       .lean();

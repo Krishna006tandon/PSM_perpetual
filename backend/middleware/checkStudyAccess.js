@@ -44,6 +44,12 @@ module.exports = async function(req, res, next) {
       } else if (req.baseUrl.includes('/api/causes')) {
         const Cause = require('../models/Cause');
         itemDoc = await Cause.findById(studyId).select('studyId');
+      } else if (req.baseUrl.includes('/api/nodes')) {
+        const Node = require('../models/Node');
+        itemDoc = await Node.findById(studyId).select('studyId');
+      } else if (req.baseUrl.includes('/api/teams')) {
+        const TeamMember = require('../models/TeamMember');
+        itemDoc = await TeamMember.findById(studyId).select('studyId');
       }
       if (itemDoc && itemDoc.studyId) {
         studyId = itemDoc.studyId;

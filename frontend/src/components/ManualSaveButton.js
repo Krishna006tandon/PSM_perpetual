@@ -75,8 +75,19 @@ const ManualSaveButton = ({
         </span>
       )}
       {!compact && isError && (
-        <span style={{ fontSize: '11px', color: '#dc2626', fontWeight: '600', whiteSpace: 'nowrap' }} title={saveError || ''}>
-          Not saved!
+        <span
+          style={{
+            fontSize: '11px',
+            color: '#dc2626',
+            fontWeight: '600',
+            whiteSpace: 'nowrap',
+            maxWidth: '220px',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
+          }}
+          title={saveError || 'Not saved'}
+        >
+          {saveError ? `Not saved: ${saveError}` : 'Not saved!'}
         </span>
       )}
     </div>

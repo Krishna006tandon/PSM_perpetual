@@ -323,6 +323,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     lastSavedAt,
     saveError,
     markDirty,
+    clearDirty,
     trackAutoSave,
     handleManualSave
   } = useManualSave({ enabled: !!canEdit });
@@ -1330,6 +1331,19 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     );
   };
 
+  const sanitizeBowtieType = (val) => (val === 'P' || val === 'M' ? val : '');
+
+  const sanitizeRiskData = (rd) => {
+    if (!rd || typeof rd !== 'object') return {};
+    const out = {};
+    Object.entries(rd).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) {
+        out[k] = typeof v === 'string' ? v : String(v);
+      }
+    });
+    return out;
+  };
+
   const buildScenarioSavePayload = (sc) => ({
     consequenceCategory: sc.consequenceCategory || '',
     consequencesImmediate: sc.consequencesImmediate || '',
@@ -1338,7 +1352,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     inherentRiskL: sc.inherentRiskL || '',
     inherentRiskRR: sc.inherentRiskRR || '',
     presentProtection: sc.presentProtection || '',
-    safeguardType: sc.safeguardType || '',
+    safeguardType: sanitizeBowtieType(sc.safeguardType),
     mitigatedRiskS: sc.mitigatedRiskS || '',
     mitigatedRiskL: sc.mitigatedRiskL || '',
     mitigatedRiskRR: sc.mitigatedRiskRR || '',
@@ -1346,16 +1360,16 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     residualRiskL: sc.residualRiskL || '',
     residualRiskRR: sc.residualRiskRR || '',
     additionalProtection: sc.additionalProtection || '',
-    additionalProtectionType: sc.additionalProtectionType || '',
+    additionalProtectionType: sanitizeBowtieType(sc.additionalProtectionType),
     recommendationNo: sc.recommendationNo || '',
     remarks: sc.remarks || '',
     remarksColor: sc.remarksColor || '',
     status: sc.status || '',
-    riskData: sc.riskData || {}
+    riskData: sanitizeRiskData(sc.riskData)
   });
 
-  const saveScenarioById = (scenarioId) => {
-    const latest = scenariosRef.current.find(s => s._id === scenarioId);
+  const saveScenarioById = (scenarioId, fallbackScenario = null) => {
+    const latest = scenariosRef.current.find(s => s._id === scenarioId) || fallbackScenario;
     if (!latest) return Promise.resolve();
     const token = localStorage.getItem('token');
     return fetch(`${API_BASE}/api/scenarios/${scenarioId}`, {
@@ -1369,20 +1383,19 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   };
 
   const handleCellChange = (id, field, value) => {
-    const affectedIds = [];
-    setScenarios(prev => {
-      const targetSc = prev.find(s => s._id === id);
-      const isConsGroupField = ['consequenceCategory', 'consequencesImmediate', 'consequencesUltimate', 'inherentRiskS', 'inherentRiskL', 'mitigatedRiskS', 'mitigatedRiskL', 'residualRiskS', 'residualRiskL'].includes(field);
-      const isSafeGroupField = ['presentProtection', 'safeguardType'].includes(field);
-      const isRecGroupField = ['additionalProtection', 'additionalProtectionType'].includes(field);
-      const targetConsGroupId = (isConsGroupField && targetSc?.consequenceGroupId) ? targetSc.consequenceGroupId : null;
-      const targetSafeGroupId = (isSafeGroupField && targetSc?.safeguardGroupId) ? targetSc.safeguardGroupId : null;
-      const targetRecGroupId = (isRecGroupField && targetSc?.recommendationGroupId) ? targetSc.recommendationGroupId : null;
-      const hasRecInGroup = hasRecommendationForConsGroup(prev, targetConsGroupId, id);
+    const currentList = scenariosRef.current || [];
+    const targetSc = currentList.find(s => s._id === id);
+    const isConsGroupField = ['consequenceCategory', 'consequencesImmediate', 'consequencesUltimate', 'inherentRiskS', 'inherentRiskL', 'mitigatedRiskS', 'mitigatedRiskL', 'residualRiskS', 'residualRiskL'].includes(field);
+    const isSafeGroupField = ['presentProtection', 'safeguardType'].includes(field);
+    const isRecGroupField = ['additionalProtection', 'additionalProtectionType'].includes(field);
+    const targetConsGroupId = (isConsGroupField && targetSc?.consequenceGroupId) ? targetSc.consequenceGroupId : null;
+    const targetSafeGroupId = (isSafeGroupField && targetSc?.safeguardGroupId) ? targetSc.safeguardGroupId : null;
+    const targetRecGroupId = (isRecGroupField && targetSc?.recommendationGroupId) ? targetSc.recommendationGroupId : null;
 
-      const nextList = prev.map(sc => {
+    const applyFieldUpdate = (prev) => {
+      const hasRecInGroup = hasRecommendationForConsGroup(prev, targetConsGroupId, id);
+      return prev.map(sc => {
         if (sc._id === id || (targetConsGroupId && sc.consequenceGroupId === targetConsGroupId) || (targetSafeGroupId && sc.safeguardGroupId === targetSafeGroupId) || (targetRecGroupId && sc.recommendationGroupId === targetRecGroupId)) {
-          affectedIds.push(sc._id);
           const updatedSc = { ...sc, [field]: value };
           
           if (field === 'inherentRiskS' || field === 'inherentRiskL') {
@@ -1463,28 +1476,39 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         }
         return sc;
       });
-      scenariosRef.current = nextList;
-      return nextList;
-    });
-    const idsToMark = affectedIds.length > 0 ? affectedIds : [id];
-    idsToMark.forEach((scId) => {
-      markDirty(`scenario:${scId}`, () => saveScenarioById(scId));
+    };
+
+    const nextSnapshots = applyFieldUpdate(currentList);
+    scenariosRef.current = nextSnapshots;
+    setScenarios(applyFieldUpdate);
+
+    const affected = nextSnapshots.filter(sc =>
+      sc._id === id ||
+      (targetConsGroupId && sc.consequenceGroupId === targetConsGroupId) ||
+      (targetSafeGroupId && sc.safeguardGroupId === targetSafeGroupId) ||
+      (targetRecGroupId && sc.recommendationGroupId === targetRecGroupId)
+    );
+    const itemsToMark = affected.length > 0 ? affected : (targetSc ? [{ ...targetSc, [field]: value }] : [{ _id: id, [field]: value }]);
+    itemsToMark.forEach((scSnap) => {
+      markDirty(`scenario:${scSnap._id}`, () => saveScenarioById(scSnap._id, scSnap));
     });
   };
 
   const handleBlur = async (id, field, value) => {
     try {
       const token = localStorage.getItem('token');
+      const currentScenarios = scenariosRef.current || scenarios;
+      const targetSc = currentScenarios.find(s => s._id === id);
+      if (!targetSc) return;
       
       let payload = { [field]: value };
-      const targetSc = scenarios.find(s => s._id === id);
       const isConsGroupField = ['consequenceCategory', 'consequencesImmediate', 'consequencesUltimate', 'inherentRiskS', 'inherentRiskL', 'mitigatedRiskS', 'mitigatedRiskL', 'residualRiskS', 'residualRiskL'].includes(field);
       const isSafeGroupField = ['presentProtection', 'safeguardType'].includes(field);
       const isRecGroupField = ['additionalProtection', 'additionalProtectionType'].includes(field);
       const targetConsGroupId = (isConsGroupField && targetSc?.consequenceGroupId) ? targetSc.consequenceGroupId : null;
       const targetSafeGroupId = (isSafeGroupField && targetSc?.safeguardGroupId) ? targetSc.safeguardGroupId : null;
       const targetRecGroupId = (isRecGroupField && targetSc?.recommendationGroupId) ? targetSc.recommendationGroupId : null;
-      const hasRecInGroup = hasRecommendationForConsGroup(scenarios, targetConsGroupId, id);
+      const hasRecInGroup = hasRecommendationForConsGroup(currentScenarios, targetConsGroupId, id);
       
       if (field === 'inherentRiskS' || field === 'inherentRiskL') {
         const s = field === 'inherentRiskS' ? value : targetSc.inherentRiskS;
@@ -1551,7 +1575,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           const rL = payload.residualRiskL || targetSc.residualRiskL;
           payload.residualRiskRR = (rS && rL) ? calculateRiskScore(rS, rL) : '';
         } else if (!wasEmpty && isNowEmpty) {
-          const otherRecs = scenarios.some(s => s._id !== id && (targetConsGroupId ? s.consequenceGroupId === targetConsGroupId : false) && (s.additionalProtection || '').trim() !== '');
+          const otherRecs = currentScenarios.some(s => s._id !== id && (targetConsGroupId ? s.consequenceGroupId === targetConsGroupId : false) && (s.additionalProtection || '').trim() !== '');
           if (!otherRecs) {
             payload.residualRiskS = '';
             payload.residualRiskL = '';
@@ -1562,9 +1586,9 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       }
 
       let scenariosToUpdate = [targetSc];
-      if (targetConsGroupId) scenariosToUpdate = scenarios.filter(s => s.consequenceGroupId === targetConsGroupId);
-      else if (targetSafeGroupId) scenariosToUpdate = scenarios.filter(s => s.safeguardGroupId === targetSafeGroupId);
-      else if (targetRecGroupId) scenariosToUpdate = scenarios.filter(s => s.recommendationGroupId === targetRecGroupId);
+      if (targetConsGroupId) scenariosToUpdate = currentScenarios.filter(s => s.consequenceGroupId === targetConsGroupId);
+      else if (targetSafeGroupId) scenariosToUpdate = currentScenarios.filter(s => s.safeguardGroupId === targetSafeGroupId);
+      else if (targetRecGroupId) scenariosToUpdate = currentScenarios.filter(s => s.recommendationGroupId === targetRecGroupId);
 
       await trackSave(Promise.all(scenariosToUpdate.map(sc =>
         trackAutoSave(`scenario:${sc._id}`, () =>
@@ -1829,6 +1853,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (response.ok) {
+        clearDirty(`scenario:${id}`);
         setScenarios(prev => prev.filter(sc => sc._id !== id));
         setSelectedRowIds(prev => prev.filter(rowId => rowId !== id));
         if (!isPartOfBulk && scToDelete) {
@@ -3158,9 +3183,9 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     }
   };
 
-  const saveDeviationById = (deviationId) => {
-    const match = scenariosRef.current.find(sc => sc.deviationId?._id === deviationId);
-    const dev = match?.deviationId;
+  const saveDeviationById = (deviationId, fallbackDev = null) => {
+    const match = scenariosRef.current.find(sc => String(sc.deviationId?._id || sc.deviationId) === String(deviationId));
+    const dev = (match && typeof match.deviationId === 'object' ? match.deviationId : null) || fallbackDev;
     if (!dev) return Promise.resolve();
     const token = localStorage.getItem('token');
     return fetch(`${API_BASE}/api/deviations/${deviationId}`, {
@@ -3179,17 +3204,20 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
 
   const handleDeviationFieldChange = (deviationId, field, value) => {
     if (!deviationId) return;
-    setScenarios(prev => {
-      const next = prev.map(sc => {
-        if (sc.deviationId?._id === deviationId) {
-          return { ...sc, deviationId: { ...sc.deviationId, [field]: value } };
-        }
-        return sc;
-      });
-      scenariosRef.current = next;
-      return next;
+    const match = (scenariosRef.current || []).find(sc => String(sc.deviationId?._id || sc.deviationId) === String(deviationId));
+    const devSnap = match?.deviationId && typeof match.deviationId === 'object'
+      ? { ...match.deviationId, [field]: value }
+      : { _id: deviationId, [field]: value };
+
+    const applyDevUpdate = (prev) => prev.map(sc => {
+      if (sc.deviationId?._id === deviationId) {
+        return { ...sc, deviationId: { ...sc.deviationId, [field]: value } };
+      }
+      return sc;
     });
-    markDirty(`deviation:${deviationId}`, () => saveDeviationById(deviationId));
+    scenariosRef.current = applyDevUpdate(scenariosRef.current || []);
+    setScenarios(applyDevUpdate);
+    markDirty(`deviation:${deviationId}`, () => saveDeviationById(deviationId, devSnap));
   };
 
   const handleDeviationFieldBlur = async (deviationId, field, value) => {
@@ -3217,9 +3245,9 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     handleDeviationFieldBlur(deviationId, 'deviationAuto', value);
   };
 
-  const saveCauseById = (causeId) => {
-    const match = scenariosRef.current.find(sc => sc.causeId?._id === causeId);
-    const cause = match?.causeId;
+  const saveCauseById = (causeId, fallbackCause = null) => {
+    const match = scenariosRef.current.find(sc => String(sc.causeId?._id || sc.causeId) === String(causeId));
+    const cause = (match && typeof match.causeId === 'object' ? match.causeId : null) || fallbackCause;
     if (!cause) return Promise.resolve();
     const token = localStorage.getItem('token');
     return fetch(`${API_BASE}/api/causes/${causeId}`, {
@@ -3235,17 +3263,20 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
 
   const handleCauseFieldChange = (causeId, field, value) => {
     if (!causeId) return;
-    setScenarios(prev => {
-      const next = prev.map(sc => {
-        if (sc.causeId?._id === causeId) {
-          return { ...sc, causeId: { ...sc.causeId, [field]: value } };
-        }
-        return sc;
-      });
-      scenariosRef.current = next;
-      return next;
+    const match = (scenariosRef.current || []).find(sc => String(sc.causeId?._id || sc.causeId) === String(causeId));
+    const causeSnap = match?.causeId && typeof match.causeId === 'object'
+      ? { ...match.causeId, [field]: value }
+      : { _id: causeId, [field]: value };
+
+    const applyCauseUpdate = (prev) => prev.map(sc => {
+      if (sc.causeId?._id === causeId) {
+        return { ...sc, causeId: { ...sc.causeId, [field]: value } };
+      }
+      return sc;
     });
-    markDirty(`cause:${causeId}`, () => saveCauseById(causeId));
+    scenariosRef.current = applyCauseUpdate(scenariosRef.current || []);
+    setScenarios(applyCauseUpdate);
+    markDirty(`cause:${causeId}`, () => saveCauseById(causeId, causeSnap));
   };
 
   const handleCauseFieldBlur = async (causeId, field, value) => {
@@ -5091,13 +5122,17 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           
           <div className="pha-node-selector">
             NODE: 
-            <select disabled={!canEdit} value={selectedNodeId} onChange={(e) => {
-              if (e.target.value === '__ADD_NEW_NODE__') {
+            <select disabled={!canEdit} value={selectedNodeId} onChange={async (e) => {
+              const nextVal = e.target.value;
+              if (nextVal === '__ADD_NEW_NODE__') {
                 handleQuickAddNode(false);
-              } else if (e.target.value === '__INSERT_NODE_HERE__') {
+              } else if (nextVal === '__INSERT_NODE_HERE__') {
                 handleQuickAddNode(true);
               } else {
-                setSelectedNodeId(e.target.value);
+                if (canEdit && dirtyCount > 0) {
+                  await handleManualSave();
+                }
+                setSelectedNodeId(nextVal);
               }
             }}>
               {nodes.length === 0 && <option value="">No nodes</option>}
@@ -5516,27 +5551,9 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                             handleQuickAddCause(sc.deviationId?._id, sc._id);
                           }
                         }}
-                        style={{display:'inline-block', width:'calc(100% - 40px)', verticalAlign:'top', marginBottom: '4px'}}
+                        style={{display:'inline-block', width:'calc(100% - 40px)', verticalAlign:'top'}}
                         placeholder="Description..."
                       />
-                      <div style={{display: 'flex', gap: '4px', width: '100%', paddingLeft: '35px', boxSizing: 'border-box', marginBottom: '4px'}}>
-                        <EditableSelect disabled={!canEdit}  
-                          options={uniqueDropdownOptions.equipments} 
-                          placeholder="Eq..." 
-                          style={{flex: 1, padding: '2px 4px', fontSize: 'calc(var(--pha-table-font-size, 13.5px) * 0.85)', border: '1px solid #ccc', borderRadius: '3px', width: '0'}}
-                          value={sc.causeId?.equipment}
-                          onChange={(e) => handleCauseFieldChange(sc.causeId?._id, 'equipment', e.target.value)}
-                          onBlur={(e) => handleCauseFieldBlur(sc.causeId?._id, 'equipment', e.target.value)}
-                        />
-                        <EditableSelect disabled={!canEdit}  
-                          options={uniqueDropdownOptions.instruments} 
-                          placeholder="Inst..." 
-                          style={{flex: 1, padding: '2px 4px', fontSize: 'calc(var(--pha-table-font-size, 13.5px) * 0.85)', border: '1px solid #ccc', borderRadius: '3px', width: '0'}}
-                          value={sc.causeId?.instrument}
-                          onChange={(e) => handleCauseFieldChange(sc.causeId?._id, 'instrument', e.target.value)}
-                          onBlur={(e) => handleCauseFieldBlur(sc.causeId?._id, 'instrument', e.target.value)}
-                        />
-                      </div>
                     </td>
                   )}
                   

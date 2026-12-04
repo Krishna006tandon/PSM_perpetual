@@ -59,6 +59,17 @@ export function useManualSave({ enabled = true } = {}) {
     }
   }, [enabled]);
 
+  const clearDirty = useCallback((key) => {
+    if (!key) return;
+    if (dirtySavesRef.current.delete(key)) {
+      setDirtyCount(dirtySavesRef.current.size);
+      if (dirtySavesRef.current.size === 0 && inFlightRef.current.size === 0) {
+        setSaveError(null);
+        setSaveState((prev) => (prev === 'idle' ? 'idle' : 'saved'));
+      }
+    }
+  }, []);
+
   /**
    * Wrap an autosave Promise (e.g., from onBlur) so failures keep the item dirty
    * and successes clear it and update the "Saved" status.
@@ -77,6 +88,9 @@ export function useManualSave({ enabled = true } = {}) {
         }
         return true;
       } catch (err) {
+        if (key && !dirtySavesRef.current.has(key) && typeof promiseOrFactory === 'function') {
+          dirtySavesRef.current.set(key, promiseOrFactory);
+        }
         const msg = err?.message || 'Save failed';
         setSaveError(msg);
         setSaveState('error');
@@ -87,17 +101,19 @@ export function useManualSave({ enabled = true } = {}) {
     inFlightRef.current.add(runPromise);
     setSaveState('saving');
 
-    runPromise.finally(() => {
-      inFlightRef.current.delete(runPromise);
-      setDirtyCount(dirtySavesRef.current.size);
-      if (inFlightRef.current.size === 0) {
-        if (dirtySavesRef.current.size > 0) {
-          setSaveState((prev) => (prev === 'error' ? 'error' : 'dirty'));
-        } else {
-          setSaveState('saved');
+    runPromise
+      .finally(() => {
+        inFlightRef.current.delete(runPromise);
+        setDirtyCount(dirtySavesRef.current.size);
+        if (inFlightRef.current.size === 0) {
+          if (dirtySavesRef.current.size > 0) {
+            setSaveState((prev) => (prev === 'error' ? 'error' : 'dirty'));
+          } else {
+            setSaveState((prev) => (prev === 'error' ? 'error' : 'saved'));
+          }
         }
-      }
-    });
+      })
+      .catch(() => {});
 
     return runPromise;
   }, []);
@@ -181,6 +197,7 @@ export function useManualSave({ enabled = true } = {}) {
     lastSavedAt,
     saveError,
     markDirty,
+    clearDirty,
     trackAutoSave,
     handleManualSave,
     syncCounts

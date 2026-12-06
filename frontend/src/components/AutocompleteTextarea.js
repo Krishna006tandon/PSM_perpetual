@@ -95,22 +95,22 @@ const AutocompleteTextarea = ({
     if (!q || q === 'of from to') {
       return suggestions;
     }
-    const filtered = suggestions.filter(item => {
+    return suggestions.filter(item => {
       if (item.isHeader) return false;
       const text = getItemText(item).toLowerCase();
       const num = item.num ? String(item.num) : '';
       return text.includes(q) || num === q;
     });
-    return filtered.length > 0 ? filtered : suggestions;
   }, [suggestions]);
 
   const handleFocusInternal = (e) => {
     if (onFocus) onFocus(e);
     if (dropdownMode && Array.isArray(suggestions) && suggestions.length > 0) {
-      setFilteredSuggestions(suggestions);
-      setShowSuggestions(true);
+      const list = filterDropdownSuggestions(value);
+      setFilteredSuggestions(list);
+      setShowSuggestions(list.length > 0);
       const currentText = (value || '').trim().toLowerCase();
-      const selectable = suggestions.filter(s => !s.isHeader);
+      const selectable = list.filter(s => !s.isHeader);
       const idx = selectable.findIndex(s => getItemText(s).toLowerCase() === currentText);
       setActiveSuggestionIndex(idx >= 0 ? idx : 0);
     }
@@ -118,8 +118,9 @@ const AutocompleteTextarea = ({
 
   const handleClickInternal = () => {
     if (dropdownMode && Array.isArray(suggestions) && suggestions.length > 0) {
-      setFilteredSuggestions(suggestions);
-      setShowSuggestions(true);
+      const list = filterDropdownSuggestions(value);
+      setFilteredSuggestions(list);
+      setShowSuggestions(list.length > 0);
     }
   };
 
@@ -132,7 +133,7 @@ const AutocompleteTextarea = ({
     if (dropdownMode) {
       const list = filterDropdownSuggestions(text);
       setFilteredSuggestions(list);
-      setShowSuggestions(true);
+      setShowSuggestions(list.length > 0);
       setActiveSuggestionIndex(0);
       return;
     }
@@ -219,12 +220,16 @@ const AutocompleteTextarea = ({
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setActiveSuggestionIndex((prevIndex) => (prevIndex - 1 + (selectable.length || 1)) % (selectable.length || 1));
+      } else if (e.key === 'Tab' && dropdownMode) {
+        setShowSuggestions(false);
       } else if (e.key === 'Enter' || e.key === 'Tab') {
         const selectable = filteredSuggestions.filter(s => !s.isHeader);
         if (selectable.length > 0) {
           e.preventDefault();
           const selected = selectable[activeSuggestionIndex] || selectable[0];
           insertSuggestion(selected);
+        } else if (onKeyDown) {
+          onKeyDown(e);
         }
       } else if (e.key === 'Escape') {
         setShowSuggestions(false);

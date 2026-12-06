@@ -7,6 +7,22 @@ const checkStudyAccess = require('../middleware/checkStudyAccess');
 // Apply auth middleware
 router.use(auth);
 
+// PUT to reorder causes in bulk (must come before /:studyId checkStudyAccess)
+router.put('/reorder', async (req, res) => {
+  try {
+    const { causes } = req.body; 
+    
+    const updatePromises = causes.map(cause => 
+      Cause.findByIdAndUpdate(cause.id, { order: cause.order })
+    );
+    
+    await Promise.all(updatePromises);
+    res.json({ message: 'Reordered successfully' });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
 // Apply checkStudyAccess middleware to routes targeting a specific study
 router.use('/:studyId', checkStudyAccess);
 
@@ -35,22 +51,6 @@ router.post('/:studyId', async (req, res) => {
     res.status(201).json(savedCause);
   } catch (err) {
     res.status(400).json({ message: err.message });
-  }
-});
-
-// PUT to reorder causes in bulk
-router.put('/reorder', async (req, res) => {
-  try {
-    const { causes } = req.body; 
-    
-    const updatePromises = causes.map(cause => 
-      Cause.findByIdAndUpdate(cause.id, { order: cause.order })
-    );
-    
-    await Promise.all(updatePromises);
-    res.json({ message: 'Reordered successfully' });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
   }
 });
 

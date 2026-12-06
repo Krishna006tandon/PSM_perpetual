@@ -7,6 +7,22 @@ const checkStudyAccess = require('../middleware/checkStudyAccess');
 // Apply auth middleware
 router.use(auth);
 
+// PUT to reorder deviations in bulk (must come before /:studyId checkStudyAccess)
+router.put('/reorder', async (req, res) => {
+  try {
+    const { deviations } = req.body; 
+    
+    const updatePromises = deviations.map(dev => 
+      Deviation.findByIdAndUpdate(dev.id, { order: dev.order })
+    );
+    
+    await Promise.all(updatePromises);
+    res.json({ message: 'Reordered successfully' });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
 // Apply checkStudyAccess middleware to routes targeting a specific study
 router.use('/:studyId', checkStudyAccess);
 
@@ -36,22 +52,6 @@ router.post('/:studyId', async (req, res) => {
     res.status(201).json(savedDeviation);
   } catch (err) {
     res.status(400).json({ message: err.message });
-  }
-});
-
-// PUT to reorder deviations in bulk
-router.put('/reorder', async (req, res) => {
-  try {
-    const { deviations } = req.body; 
-    
-    const updatePromises = deviations.map(dev => 
-      Deviation.findByIdAndUpdate(dev.id, { order: dev.order })
-    );
-    
-    await Promise.all(updatePromises);
-    res.json({ message: 'Reordered successfully' });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
   }
 });
 

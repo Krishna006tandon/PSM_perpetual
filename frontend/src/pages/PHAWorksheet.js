@@ -204,6 +204,7 @@ export const scenariosToTSV = (scList) => {
 
 // A custom Select component that allows adding new options
 const EditableSelect = ({ options, value, onChange, onBlur, className, style, placeholder , disabled}) => {
+  const isPromptingRef = useRef(false);
   return (
     <select disabled={disabled}  
       className={className} 
@@ -217,16 +218,23 @@ const EditableSelect = ({ options, value, onChange, onBlur, className, style, pl
       value={value || ''} 
       onChange={(e) => {
         if (e.target.value === '__ADD_NEW__') {
+          isPromptingRef.current = true;
           const newVal = window.prompt(`Enter new ${placeholder || 'value'}:`);
-          if (newVal) {
-            onChange({ target: { value: newVal } });
-            if (onBlur) onBlur({ target: { value: newVal } });
+          isPromptingRef.current = false;
+          const trimmed = newVal ? newVal.trim() : '';
+          if (trimmed) {
+            onChange({ target: { value: trimmed } });
+            if (onBlur) onBlur({ target: { value: trimmed } });
           }
         } else {
           onChange(e);
+          if (onBlur) onBlur(e);
         }
       }}
-      onBlur={onBlur}
+      onBlur={(e) => {
+        if (isPromptingRef.current || e.target.value === '__ADD_NEW__') return;
+        if (onBlur) onBlur(e);
+      }}
     >
       <option value="">{placeholder || ''}</option>
       {value && !options.includes(value) && <option value={value}>{value}</option>}
@@ -494,7 +502,14 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   };
 
   const navigateAfterFlushing = async (tab) => {
-    await handleManualSave();
+    const saveResult = await handleManualSave();
+    if (saveResult && saveResult.ok === false) {
+      const msg = saveResult.error ? `\n\nReason: ${saveResult.error}` : '';
+      const proceed = window.confirm(
+        `⚠️ Some worksheet changes could not be saved to the server.${msg}\n\nClick "OK" to leave anyway (unsaved edits may be lost), or "Cancel" to stay and retry saving.`
+      );
+      if (!proceed) return;
+    }
     if (study?._id && selectedNodeId) {
       try { localStorage.setItem(`pha_last_node_${study._id}`, selectedNodeId); } catch (e) {}
     }
@@ -1397,6 +1412,9 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       return prev.map(sc => {
         if (sc._id === id || (targetConsGroupId && sc.consequenceGroupId === targetConsGroupId) || (targetSafeGroupId && sc.safeguardGroupId === targetSafeGroupId) || (targetRecGroupId && sc.recommendationGroupId === targetRecGroupId)) {
           const updatedSc = { ...sc, [field]: value };
+          if (field === 'remarksColor') {
+            updatedSc.riskData = { ...(sc.riskData || {}), remarksColor: value };
+          }
           
           if (field === 'inherentRiskS' || field === 'inherentRiskL') {
             if (field === 'inherentRiskS') {
@@ -1496,115 +1514,46 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
 
   const handleBlur = async (id, field, value) => {
     try {
-      const token = localStorage.getItem('token');
-      const currentScenarios = scenariosRef.current || scenarios;
-      const targetSc = currentScenarios.find(s => s._id === id);
+      let currentScenarios = scenariosRef.current || scenarios;
+      let targetSc = currentScenarios.find(s => s._id === id);
       if (!targetSc) return;
-      
-      let payload = { [field]: value };
+
+      // Ensure latest field value is reflected in scenariosRef before building full payload
+      // (covers controls that invoke handleBlur directly or immediately after handleCellChange).
+      if (field && targetSc[field] !== value) {
+        handleCellChange(id, field, value);
+        currentScenarios = scenariosRef.current || currentScenarios;
+        targetSc = currentScenarios.find(s => s._id === id) || targetSc;
+      }
+
       const isConsGroupField = ['consequenceCategory', 'consequencesImmediate', 'consequencesUltimate', 'inherentRiskS', 'inherentRiskL', 'mitigatedRiskS', 'mitigatedRiskL', 'residualRiskS', 'residualRiskL'].includes(field);
       const isSafeGroupField = ['presentProtection', 'safeguardType'].includes(field);
       const isRecGroupField = ['additionalProtection', 'additionalProtectionType'].includes(field);
       const targetConsGroupId = (isConsGroupField && targetSc?.consequenceGroupId) ? targetSc.consequenceGroupId : null;
       const targetSafeGroupId = (isSafeGroupField && targetSc?.safeguardGroupId) ? targetSc.safeguardGroupId : null;
       const targetRecGroupId = (isRecGroupField && targetSc?.recommendationGroupId) ? targetSc.recommendationGroupId : null;
-      const hasRecInGroup = hasRecommendationForConsGroup(currentScenarios, targetConsGroupId, id);
-      
-      if (field === 'inherentRiskS' || field === 'inherentRiskL') {
-        const s = field === 'inherentRiskS' ? value : targetSc.inherentRiskS;
-        const l = field === 'inherentRiskL' ? value : targetSc.inherentRiskL;
-        payload.inherentRiskS = s;
-        payload.inherentRiskL = l;
-        payload.inherentRiskRR = calculateRiskScore(s, l);
-        
-        if (field === 'inherentRiskS') {
-          if (!targetSc.mitigatedRiskS || targetSc.mitigatedRiskS === targetSc.inherentRiskS) {
-            payload.mitigatedRiskS = value;
-          }
-          if (hasRecInGroup && (!targetSc.residualRiskS || targetSc.residualRiskS === targetSc.inherentRiskS || targetSc.residualRiskS === targetSc.mitigatedRiskS)) {
-            payload.residualRiskS = payload.mitigatedRiskS || value;
-          }
-        }
-        if (field === 'inherentRiskL') {
-          if (!targetSc.mitigatedRiskL) payload.mitigatedRiskL = value;
-          if (hasRecInGroup && !targetSc.residualRiskL) payload.residualRiskL = payload.mitigatedRiskL || value;
-        }
-        
-        const mS = payload.mitigatedRiskS || targetSc.mitigatedRiskS;
-        const mL = payload.mitigatedRiskL || targetSc.mitigatedRiskL;
-        payload.mitigatedRiskRR = calculateRiskScore(mS, mL);
-        
-        const rS = payload.residualRiskS || targetSc.residualRiskS;
-        const rL = payload.residualRiskL || targetSc.residualRiskL;
-        payload.residualRiskRR = (hasRecInGroup && rS && rL) ? calculateRiskScore(rS, rL) : '';
-      }
-      if (field === 'mitigatedRiskS' || field === 'mitigatedRiskL') {
-        const s = field === 'mitigatedRiskS' ? value : targetSc.mitigatedRiskS;
-        const l = field === 'mitigatedRiskL' ? value : targetSc.mitigatedRiskL;
-        payload.mitigatedRiskS = s;
-        payload.mitigatedRiskL = l;
-        payload.mitigatedRiskRR = calculateRiskScore(s, l);
-        if (field === 'mitigatedRiskS' && hasRecInGroup && (!targetSc.residualRiskS || targetSc.residualRiskS === targetSc.mitigatedRiskS)) {
-          payload.residualRiskS = value;
-          const rL = targetSc.residualRiskL;
-          payload.residualRiskRR = (value && rL) ? calculateRiskScore(value, rL) : '';
-        }
-      }
-      if (field === 'residualRiskS' || field === 'residualRiskL') {
-        const s = field === 'residualRiskS' ? value : (targetSc.residualRiskS || '');
-        const l = field === 'residualRiskL' ? value : (targetSc.residualRiskL || '');
-        payload.residualRiskS = s;
-        payload.residualRiskL = l;
-        payload.residualRiskRR = (s && l) ? calculateRiskScore(s, l) : '';
-      }
-      if (field === 'remarksColor') {
-        payload.remarksColor = value;
-        payload.riskData = { ...(targetSc.riskData || {}), remarksColor: value };
-      }
-      if (field === 'additionalProtection') {
-        const wasEmpty = !(targetSc?.additionalProtection || '').trim();
-        const isNowEmpty = !(value || '').trim();
-        if (wasEmpty && !isNowEmpty) {
-          if (!targetSc.residualRiskS) {
-            payload.residualRiskS = targetSc.mitigatedRiskS || targetSc.inherentRiskS || '';
-          }
-          if (!targetSc.residualRiskL) {
-            payload.residualRiskL = targetSc.mitigatedRiskL || targetSc.inherentRiskL || '';
-          }
-          const rS = payload.residualRiskS || targetSc.residualRiskS;
-          const rL = payload.residualRiskL || targetSc.residualRiskL;
-          payload.residualRiskRR = (rS && rL) ? calculateRiskScore(rS, rL) : '';
-        } else if (!wasEmpty && isNowEmpty) {
-          const otherRecs = currentScenarios.some(s => s._id !== id && (targetConsGroupId ? s.consequenceGroupId === targetConsGroupId : false) && (s.additionalProtection || '').trim() !== '');
-          if (!otherRecs) {
-            payload.residualRiskS = '';
-            payload.residualRiskL = '';
-            payload.residualRiskRR = '';
-          }
-        }
-        fetchStudyRecommendations();
-      }
 
       let scenariosToUpdate = [targetSc];
       if (targetConsGroupId) scenariosToUpdate = currentScenarios.filter(s => s.consequenceGroupId === targetConsGroupId);
       else if (targetSafeGroupId) scenariosToUpdate = currentScenarios.filter(s => s.safeguardGroupId === targetSafeGroupId);
       else if (targetRecGroupId) scenariosToUpdate = currentScenarios.filter(s => s.recommendationGroupId === targetRecGroupId);
 
+      // Persist full scenario snapshots (includes derived RR/mitigated/residual fields and any prior unsaved fields on the row)
       await trackSave(Promise.all(scenariosToUpdate.map(sc =>
-        trackAutoSave(`scenario:${sc._id}`, () =>
-          fetch(`${API_BASE}/api/scenarios/${sc._id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`
-            },
-            body: JSON.stringify(payload)
-          })
-        )
+        trackAutoSave(`scenario:${sc._id}`, () => saveScenarioById(sc._id, sc))
       )));
+
+      if (field === 'additionalProtection') {
+        fetchStudyRecommendations();
+      }
     } catch (error) {
       console.error('Failed to save scenario:', error);
     }
+  };
+
+  const handleSelectChangeAndSave = (id, field, value) => {
+    handleCellChange(id, field, value);
+    handleBlur(id, field, value);
   };
 
   const handleUndo = async () => {
@@ -1927,6 +1876,9 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     }
 
     try {
+      if (canEdit) {
+        await handleManualSave();
+      }
       const token = localStorage.getItem('token');
       const targetAfterId = insertAfterId || (rowIds.length === 1 ? rowIds[0] : (selectedRowIds.length > 0 ? selectedRowIds[selectedRowIds.length - 1] : null));
       const response = await fetch(`${API_BASE}/api/scenarios/${study._id}/bulk-duplicate`, {
@@ -2428,6 +2380,9 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     if (!newName) return;
 
     try {
+      if (canEdit) {
+        await handleManualSave();
+      }
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_BASE}/api/nodes/${study._id}/${selectedNodeId}/duplicate`, {
         method: 'POST',
@@ -2774,24 +2729,27 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   };
 
   const handleQuickAddSafeguard = async (sc) => {
-    if (!sc.deviationId || !sc.causeId) return;
+    const latestSc = (scenariosRef.current || []).find(s => s._id === sc?._id) || sc;
+    if (!latestSc?.deviationId || !latestSc?.causeId) return;
     try {
       const token = localStorage.getItem('token');
       const apiUrl = API_BASE;
       
-      let groupId = sc.consequenceGroupId;
+      let groupId = latestSc.consequenceGroupId;
       
       // If the current scenario doesn't have a group ID (created before the feature), generate one and update it first
       if (!groupId) {
         groupId = 'grp_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5);
         
         // Update the current scenario in the backend
-        await fetch(`${apiUrl}/api/scenarios/${sc._id}`, {
+        await fetch(`${apiUrl}/api/scenarios/${latestSc._id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
           body: JSON.stringify({ consequenceGroupId: groupId })
         });
-        setScenarios(prev => prev.map(s => s._id === sc._id ? { ...s, consequenceGroupId: groupId } : s));
+        const applyGroup = prev => prev.map(s => s._id === latestSc._id ? { ...s, consequenceGroupId: groupId } : s);
+        scenariosRef.current = applyGroup(scenariosRef.current || []);
+        setScenarios(applyGroup);
       }
 
       const response = await fetch(`${apiUrl}/api/scenarios/${study._id}`, {
@@ -2799,22 +2757,29 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ 
           nodeId: selectedNodeId, 
-          deviationId: sc.deviationId?._id || sc.deviationId, 
-          causeId: sc.causeId?._id || sc.causeId,
+          deviationId: latestSc.deviationId?._id || latestSc.deviationId, 
+          causeId: latestSc.causeId?._id || latestSc.causeId,
           consequenceGroupId: groupId,
-          consequencesImmediate: sc.consequencesImmediate,
-          consequencesUltimate: sc.consequencesUltimate,
-          consequenceCategory: sc.consequenceCategory,
-          inherentRiskS: sc.inherentRiskS,
-          inherentRiskL: sc.inherentRiskL,
-          isLopa: !!sc.isLopa,
-          isBowtie: !!sc.isBowtie,
-          insertAfterScenarioId: sc._id
+          consequencesImmediate: latestSc.consequencesImmediate,
+          consequencesUltimate: latestSc.consequencesUltimate,
+          consequenceCategory: latestSc.consequenceCategory,
+          inherentRiskS: latestSc.inherentRiskS,
+          inherentRiskL: latestSc.inherentRiskL,
+          inherentRiskRR: latestSc.inherentRiskRR,
+          isLopa: !!latestSc.isLopa,
+          isBowtie: !!latestSc.isBowtie,
+          mitigatedRiskS: latestSc.mitigatedRiskS,
+          mitigatedRiskL: latestSc.mitigatedRiskL,
+          mitigatedRiskRR: latestSc.mitigatedRiskRR,
+          residualRiskS: latestSc.residualRiskS,
+          residualRiskL: latestSc.residualRiskL,
+          residualRiskRR: latestSc.residualRiskRR,
+          insertAfterScenarioId: latestSc._id
         })
       });
       if (response.ok) {
         const newScenario = await response.json();
-        insertScenarioLocally(newScenario, sc._id);
+        insertScenarioLocally(newScenario, latestSc._id);
         setSelectedRowIds([newScenario._id]);
         setTimeout(() => {
           const newRow = document.getElementById(`scenario-row-${newScenario._id}`);
@@ -2834,24 +2799,22 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   };
 
   const handleToggleLopa = async (sc, checked) => {
-    try {
-      const token = localStorage.getItem('token');
-      const apiUrl = API_BASE;
+    if (!canEdit) return;
+    const token = localStorage.getItem('token');
+    const apiUrl = API_BASE;
+    const currentScenarios = scenariosRef.current || scenarios;
 
-      // Find all sibling scenarios in the same consequence group (or this single row)
-      const siblingIds = scenarios
-        .filter(s => (sc.consequenceGroupId ? s.consequenceGroupId === sc.consequenceGroupId : s._id === sc._id))
-        .map(s => s._id);
+    // Find all sibling scenarios in the same consequence group (or this single row)
+    const siblingIds = currentScenarios
+      .filter(s => (sc.consequenceGroupId ? s.consequenceGroupId === sc.consequenceGroupId : s._id === sc._id))
+      .map(s => s._id);
 
-      // 1. Optimistic UI update
-      setScenarios(prev => prev.map(s => {
-        if (siblingIds.includes(s._id)) {
-          return { ...s, isLopa: checked };
-        }
-        return s;
-      }));
+    // 1. Optimistic UI update
+    const applyLopa = prev => prev.map(s => (siblingIds.includes(s._id) ? { ...s, isLopa: checked } : s));
+    scenariosRef.current = applyLopa(currentScenarios);
+    setScenarios(applyLopa);
 
-      // 2. Persist to backend
+    const saveLopaToggle = async () => {
       const res = await fetch(`${apiUrl}/api/scenarios/${study._id}/toggle-lopa`, {
         method: 'PUT',
         headers: {
@@ -2864,57 +2827,57 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           isLopa: checked
         })
       });
+      if (res.ok) return res;
+      return Promise.all(siblingIds.map(id =>
+        fetch(`${apiUrl}/api/scenarios/${id}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify({ isLopa: checked })
+        })
+      ));
+    };
 
-      if (!res.ok) {
-        // Fallback: update individual scenario documents
-        await Promise.all(siblingIds.map(id => 
-          fetch(`${apiUrl}/api/scenarios/${id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`
-            },
-            body: JSON.stringify({ isLopa: checked })
-          })
-        ));
-      }
+    try {
+      await trackSave(trackAutoSave(`lopa-toggle:${sc.consequenceGroupId || sc._id}`, saveLopaToggle));
     } catch (err) {
       console.error('Error toggling LOPA:', err);
     }
   };
 
   const handleToggleBowtie = async (sc, checked) => {
-    try {
-      const token = localStorage.getItem('token');
-      const apiUrl = API_BASE;
+    if (!canEdit) return;
+    const token = localStorage.getItem('token');
+    const apiUrl = API_BASE;
+    const currentScenarios = scenariosRef.current || scenarios;
 
-      const siblingIds = scenarios
-        .filter(s => (sc.consequenceGroupId ? s.consequenceGroupId === sc.consequenceGroupId : s._id === sc._id))
-        .map(s => s._id);
+    const siblingIds = currentScenarios
+      .filter(s => (sc.consequenceGroupId ? s.consequenceGroupId === sc.consequenceGroupId : s._id === sc._id))
+      .map(s => s._id);
 
-      setScenarios(prev => prev.map(s => {
-        if (siblingIds.includes(s._id)) {
-          return { ...s, isBowtie: checked };
-        }
-        return s;
-      }));
+    const applyBowtie = prev => prev.map(s => (siblingIds.includes(s._id) ? { ...s, isBowtie: checked } : s));
+    scenariosRef.current = applyBowtie(currentScenarios);
+    setScenarios(applyBowtie);
 
-      if (checked) {
-        const hasUnclassified = scenarios.some(s =>
-          siblingIds.includes(s._id) && (
-            ((s.presentProtection || '').trim() !== '' && !s.safeguardType) ||
-            ((s.additionalProtection || '').trim() !== '' && !s.additionalProtectionType)
-          )
-        );
-        setUndoToast({
-          message: hasUnclassified
-            ? '🎀 Added to BowTie! Mark each Safeguard and Additional Protection as P (Preventive) or M (Mitigative) in the TYPE (P/M) columns.'
-            : '🎀 Added to BowTie Analysis! Click "BOWTIE ↗" to view the diagram.',
-          isSuccess: true
-        });
-      }
+    if (checked) {
+      const hasUnclassified = currentScenarios.some(s =>
+        siblingIds.includes(s._id) && (
+          ((s.presentProtection || '').trim() !== '' && !s.safeguardType) ||
+          ((s.additionalProtection || '').trim() !== '' && !s.additionalProtectionType)
+        )
+      );
+      setUndoToast({
+        message: hasUnclassified
+          ? '🎀 Added to BowTie! Mark each Safeguard and Additional Protection as P (Preventive) or M (Mitigative) in the TYPE (P/M) columns.'
+          : '🎀 Added to BowTie Analysis! Click "BOWTIE ↗" to view the diagram.',
+        isSuccess: true
+      });
+    }
 
-      const res = await trackSave(fetch(`${apiUrl}/api/scenarios/${study._id}/toggle-bowtie`, {
+    const saveBowtieToggle = async () => {
+      const res = await fetch(`${apiUrl}/api/scenarios/${study._id}/toggle-bowtie`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -2925,20 +2888,22 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           consequenceGroupId: sc.consequenceGroupId,
           isBowtie: checked
         })
-      }));
+      });
+      if (res.ok) return res;
+      return Promise.all(siblingIds.map(id =>
+        fetch(`${apiUrl}/api/scenarios/${id}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify({ isBowtie: checked })
+        })
+      ));
+    };
 
-      if (!res.ok) {
-        await Promise.all(siblingIds.map(id =>
-          fetch(`${apiUrl}/api/scenarios/${id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`
-            },
-            body: JSON.stringify({ isBowtie: checked })
-          })
-        ));
-      }
+    try {
+      await trackSave(trackAutoSave(`bowtie-toggle:${sc.consequenceGroupId || sc._id}`, saveBowtieToggle));
     } catch (err) {
       console.error('Error toggling BowTie:', err);
     }
@@ -2959,12 +2924,13 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   };
 
   const handleQuickAddRecommendation = async (sc, recText = '', recNo = '') => {
-    if (!sc.deviationId || !sc.causeId) return;
+    const latestSc = (scenariosRef.current || []).find(s => s._id === sc?._id) || sc;
+    if (!latestSc?.deviationId || !latestSc?.causeId) return;
     try {
       const token = localStorage.getItem('token');
       const apiUrl = API_BASE;
-      let groupId = sc.safeguardGroupId;
-      let currentRecGroupId = sc.recommendationGroupId;
+      let groupId = latestSc.safeguardGroupId;
+      let currentRecGroupId = latestSc.recommendationGroupId;
       const currentUpdates = {};
 
       if (!groupId) {
@@ -2977,12 +2943,14 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       }
 
       if (Object.keys(currentUpdates).length > 0) {
-        await fetch(`${apiUrl}/api/scenarios/${sc._id}`, {
+        await fetch(`${apiUrl}/api/scenarios/${latestSc._id}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
           body: JSON.stringify(currentUpdates)
         });
-        setScenarios(prev => prev.map(s => s._id === sc._id ? { ...s, ...currentUpdates } : s));
+        const applyGroupUpdates = prev => prev.map(s => s._id === latestSc._id ? { ...s, ...currentUpdates } : s);
+        scenariosRef.current = applyGroupUpdates(scenariosRef.current || []);
+        setScenarios(applyGroupUpdates);
       }
 
       const newRecGroupId = 'rec_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5);
@@ -2992,31 +2960,36 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ 
           nodeId: selectedNodeId, 
-          deviationId: sc.deviationId?._id || sc.deviationId, 
-          causeId: sc.causeId?._id || sc.causeId,
-          consequenceGroupId: sc.consequenceGroupId,
-          consequencesImmediate: sc.consequencesImmediate,
-          consequencesUltimate: sc.consequencesUltimate,
-          consequenceCategory: sc.consequenceCategory,
-          inherentRiskS: sc.inherentRiskS,
-          inherentRiskL: sc.inherentRiskL,
+          deviationId: latestSc.deviationId?._id || latestSc.deviationId, 
+          causeId: latestSc.causeId?._id || latestSc.causeId,
+          consequenceGroupId: latestSc.consequenceGroupId,
+          consequencesImmediate: latestSc.consequencesImmediate,
+          consequencesUltimate: latestSc.consequencesUltimate,
+          consequenceCategory: latestSc.consequenceCategory,
+          inherentRiskS: latestSc.inherentRiskS,
+          inherentRiskL: latestSc.inherentRiskL,
+          inherentRiskRR: latestSc.inherentRiskRR,
           safeguardGroupId: groupId,
-          presentProtection: sc.presentProtection,
-          safeguardType: sc.safeguardType || '',
-          isLopa: !!sc.isLopa,
-          isBowtie: !!sc.isBowtie,
-          mitigatedRiskS: sc.mitigatedRiskS,
-          mitigatedRiskL: sc.mitigatedRiskL,
+          presentProtection: latestSc.presentProtection,
+          safeguardType: latestSc.safeguardType || '',
+          isLopa: !!latestSc.isLopa,
+          isBowtie: !!latestSc.isBowtie,
+          mitigatedRiskS: latestSc.mitigatedRiskS,
+          mitigatedRiskL: latestSc.mitigatedRiskL,
+          mitigatedRiskRR: latestSc.mitigatedRiskRR,
+          residualRiskS: latestSc.residualRiskS,
+          residualRiskL: latestSc.residualRiskL,
+          residualRiskRR: latestSc.residualRiskRR,
           additionalProtection: recText,
           additionalProtectionType: '',
           recommendationNo: recNo,
           recommendationGroupId: newRecGroupId,
-          insertAfterScenarioId: sc._id
+          insertAfterScenarioId: latestSc._id
         })
       });
       if (response.ok) {
         const newScenario = await response.json();
-        insertScenarioLocally(newScenario, sc._id);
+        insertScenarioLocally(newScenario, latestSc._id);
         setSelectedRowIds([newScenario._id]);
         if (recText) {
           fetchStudyRecommendations();
@@ -3223,14 +3196,17 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   const handleDeviationFieldBlur = async (deviationId, field, value) => {
     if (!deviationId) return;
     try {
-      const token = localStorage.getItem('token');
-      const apiUrl = API_BASE;
+      const match = (scenariosRef.current || []).find(sc => String(sc.deviationId?._id || sc.deviationId) === String(deviationId));
+      const existingDev = match && typeof match.deviationId === 'object' ? match.deviationId : null;
+      if (!existingDev || existingDev[field] !== value) {
+        handleDeviationFieldChange(deviationId, field, value);
+      }
+      const latestMatch = (scenariosRef.current || []).find(sc => String(sc.deviationId?._id || sc.deviationId) === String(deviationId));
+      const devSnap = latestMatch && typeof latestMatch.deviationId === 'object'
+        ? latestMatch.deviationId
+        : { _id: deviationId, [field]: value };
       await trackSave(trackAutoSave(`deviation:${deviationId}`, () =>
-        fetch(`${apiUrl}/api/deviations/${deviationId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ [field]: value })
-        })
+        saveDeviationById(deviationId, devSnap)
       ));
     } catch (error) {
       console.error(`Failed to save deviation ${field}:`, error);
@@ -3282,13 +3258,17 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   const handleCauseFieldBlur = async (causeId, field, value) => {
     if (!causeId) return;
     try {
-      const token = localStorage.getItem('token');
+      const match = (scenariosRef.current || []).find(sc => String(sc.causeId?._id || sc.causeId) === String(causeId));
+      const existingCause = match && typeof match.causeId === 'object' ? match.causeId : null;
+      if (!existingCause || existingCause[field] !== value) {
+        handleCauseFieldChange(causeId, field, value);
+      }
+      const latestMatch = (scenariosRef.current || []).find(sc => String(sc.causeId?._id || sc.causeId) === String(causeId));
+      const causeSnap = latestMatch && typeof latestMatch.causeId === 'object'
+        ? latestMatch.causeId
+        : { _id: causeId, [field]: value };
       await trackSave(trackAutoSave(`cause:${causeId}`, () =>
-        fetch(`${API_BASE}/api/causes/${causeId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ [field]: value })
-        })
+        saveCauseById(causeId, causeSnap)
       ));
     } catch (error) {
       console.error(`Failed to save cause ${field}:`, error);
@@ -5129,8 +5109,15 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
               } else if (nextVal === '__INSERT_NODE_HERE__') {
                 handleQuickAddNode(true);
               } else {
-                if (canEdit && dirtyCount > 0) {
-                  await handleManualSave();
+                if (canEdit) {
+                  const saveResult = await handleManualSave();
+                  if (saveResult && saveResult.ok === false) {
+                    const msg = saveResult.error ? `\n\nReason: ${saveResult.error}` : '';
+                    const proceed = window.confirm(
+                      `⚠️ Some changes in the current node could not be saved.${msg}\n\nClick "OK" to switch nodes anyway (unsaved edits may be lost), or "Cancel" to stay and retry saving.`
+                    );
+                    if (!proceed) return;
+                  }
                 }
                 setSelectedNodeId(nextVal);
               }
@@ -5593,19 +5580,19 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                         />
                       </td>
                       <td className="w-cat bg-consequence" rowSpan={sc.consSpanCount}>
-                        <select disabled={!canEdit} className="cell-select" value={sc.consequenceCategory || ''} onChange={(e) => handleCellChange(sc._id, 'consequenceCategory', e.target.value)} onBlur={(e) => handleBlur(sc._id, 'consequenceCategory', e.target.value)}>
+                        <select disabled={!canEdit} className="cell-select" value={sc.consequenceCategory || ''} onChange={(e) => handleSelectChangeAndSave(sc._id, 'consequenceCategory', e.target.value)}>
                           <option value=""></option>
                           {riskCriteria?.consequenceCategories?.map(cat => <option key={cat} value={cat}>{cat}</option>)}
                         </select>
                       </td>
                       
                       <td className="w-risk-s" rowSpan={sc.consSpanCount}>
-                        <select disabled={!canEdit} className="risk-level-select" value={sc.inherentRiskS || ''} onChange={(e) => handleCellChange(sc._id, 'inherentRiskS', e.target.value)} onBlur={(e) => handleBlur(sc._id, 'inherentRiskS', e.target.value)}>
+                        <select disabled={!canEdit} className="risk-level-select" value={sc.inherentRiskS || ''} onChange={(e) => handleSelectChangeAndSave(sc._id, 'inherentRiskS', e.target.value)}>
                           {renderSeverityOptions(sc.inherentRiskS)}
                         </select>
                       </td>
                       <td className="w-risk-l" rowSpan={sc.consSpanCount}>
-                        <select disabled={!canEdit} className="risk-level-select" value={sc.inherentRiskL || ''} onChange={(e) => handleCellChange(sc._id, 'inherentRiskL', e.target.value)} onBlur={(e) => handleBlur(sc._id, 'inherentRiskL', e.target.value)}>
+                        <select disabled={!canEdit} className="risk-level-select" value={sc.inherentRiskL || ''} onChange={(e) => handleSelectChangeAndSave(sc._id, 'inherentRiskL', e.target.value)}>
                           {renderLikelihoodOptions(sc.inherentRiskL)}
                         </select>
                       </td>
@@ -5713,12 +5700,12 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                   {sc.isNewCons && (
                     <>
                       <td className="w-risk-s" rowSpan={sc.consSpanCount}>
-                        <select disabled={!canEdit} className="risk-level-select" value={sc.mitigatedRiskS || ''} onChange={(e) => handleCellChange(sc._id, 'mitigatedRiskS', e.target.value)} onBlur={(e) => handleBlur(sc._id, 'mitigatedRiskS', e.target.value)}>
+                        <select disabled={!canEdit} className="risk-level-select" value={sc.mitigatedRiskS || ''} onChange={(e) => handleSelectChangeAndSave(sc._id, 'mitigatedRiskS', e.target.value)}>
                           {renderSeverityOptions(sc.mitigatedRiskS)}
                         </select>
                       </td>
                       <td className="w-risk-l" rowSpan={sc.consSpanCount}>
-                        <select disabled={!canEdit} className="risk-level-select" value={sc.mitigatedRiskL || ''} onChange={(e) => handleCellChange(sc._id, 'mitigatedRiskL', e.target.value)} onBlur={(e) => handleBlur(sc._id, 'mitigatedRiskL', e.target.value)}>
+                        <select disabled={!canEdit} className="risk-level-select" value={sc.mitigatedRiskL || ''} onChange={(e) => handleSelectChangeAndSave(sc._id, 'mitigatedRiskL', e.target.value)}>
                           {renderLikelihoodOptions(sc.mitigatedRiskL)}
                         </select>
                       </td>
@@ -5855,12 +5842,12 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                   {sc.isNewCons && (
                     <>
                       <td className="w-risk-s" rowSpan={sc.consSpanCount}>
-                        <select disabled={!canEdit} className="risk-level-select" value={sc.residualRiskS || ''} onChange={(e) => handleCellChange(sc._id, 'residualRiskS', e.target.value)} onBlur={(e) => handleBlur(sc._id, 'residualRiskS', e.target.value)}>
+                        <select disabled={!canEdit} className="risk-level-select" value={sc.residualRiskS || ''} onChange={(e) => handleSelectChangeAndSave(sc._id, 'residualRiskS', e.target.value)}>
                           {renderSeverityOptions(sc.residualRiskS || '')}
                         </select>
                       </td>
                       <td className="w-risk-l" rowSpan={sc.consSpanCount}>
-                        <select disabled={!canEdit} className="risk-level-select" value={sc.residualRiskL || ''} onChange={(e) => handleCellChange(sc._id, 'residualRiskL', e.target.value)} onBlur={(e) => handleBlur(sc._id, 'residualRiskL', e.target.value)}>
+                        <select disabled={!canEdit} className="risk-level-select" value={sc.residualRiskL || ''} onChange={(e) => handleSelectChangeAndSave(sc._id, 'residualRiskL', e.target.value)}>
                           {renderLikelihoodOptions(sc.residualRiskL || '')}
                         </select>
                       </td>
@@ -5951,8 +5938,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                       <select disabled={!canEdit}  
                         className="cell-select"
                         value={sc.status || ''} 
-                        onChange={(e) => handleCellChange(sc._id, 'status', e.target.value)}
-                        onBlur={(e) => handleBlur(sc._id, 'status', e.target.value)}
+                        onChange={(e) => handleSelectChangeAndSave(sc._id, 'status', e.target.value)}
                       >
                         <option value=""></option>
                         <option value="Proposed">Proposed</option>

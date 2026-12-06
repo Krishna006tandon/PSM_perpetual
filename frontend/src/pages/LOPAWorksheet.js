@@ -5,6 +5,7 @@ import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import TolerabilityMatrixModal, { getTolerabilityMatrix } from '../components/TolerabilityMatrixModal';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
+import { getApiUrl } from '../utils/apiConfig';
 import {
   getLopaMapping,
   getScenarioText,
@@ -14,6 +15,8 @@ import {
   findFieldLabel
 } from '../utils/lopaMapping';
 import './DynamicRegistry.css';
+
+const API_BASE = getApiUrl();
 
 const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}) => {
   const [scenarios, setScenarios] = useState([]);
@@ -90,18 +93,14 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
       }
       return sc;
     });
+    scenariosRef.current = updatedScenarios;
     setScenarios(updatedScenarios);
 
     // Persist changes to server
     try {
-      const token = localStorage.getItem('token');
       for (const sc of updatedScenarios) {
         if (sc.lopaData?.tolerance) {
-          await fetch(`https://api.perpetualsolutions.co.in/api/scenarios/${sc._id}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ lopaData: sc.lopaData })
-          });
+          await trackAutoSave(`lopa:${sc._id}`, () => saveLopaById(sc._id));
         }
       }
     } catch (err) {
@@ -128,7 +127,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
     try {
       const token = localStorage.getItem('token');
       
-      const colRes = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${study._id}/lopa`, {
+      const colRes = await fetch(`${API_BASE}/api/columns/${study._id}/lopa`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (colRes.ok) {
@@ -136,7 +135,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
         setColumns(colData.columns || []);
       }
 
-      const scRes = await fetch(`https://api.perpetualsolutions.co.in/api/scenarios/${study._id}?isLopa=true`, {
+      const scRes = await fetch(`${API_BASE}/api/scenarios/${study._id}?isLopa=true`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (scRes.ok) {
@@ -174,12 +173,12 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
         setScenarios(scData);
       }
 
-      const nodeRes = await fetch(`https://api.perpetualsolutions.co.in/api/nodes/${study._id}`, {
+      const nodeRes = await fetch(`${API_BASE}/api/nodes/${study._id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (nodeRes.ok) setNodes(await nodeRes.json());
 
-      const critRes = await fetch(`https://api.perpetualsolutions.co.in/api/risk-criteria/${study._id}`, {
+      const critRes = await fetch(`${API_BASE}/api/risk-criteria/${study._id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (critRes.ok) {
@@ -198,7 +197,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
     const sc = scenariosRef.current.find(s => s._id === scId);
     if (!sc) return Promise.resolve();
     const token = localStorage.getItem('token');
-    return fetch(`https://api.perpetualsolutions.co.in/api/scenarios/${scId}`, {
+    return fetch(`${API_BASE}/api/scenarios/${scId}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -208,78 +207,75 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
     });
   };
 
-  const handleLopaChange = (id, field, value) => {
-    setScenarios(prev => {
-      const next = prev.map(sc => {
-        if (sc._id === id) {
-          return {
-            ...sc,
-            lopaData: {
-              ...sc.lopaData,
-              [field]: value
-            }
-          };
-        }
-        return sc;
-      });
-      scenariosRef.current = next;
-      return next;
+  const handleLopaChange = (id, field, value, saveImmediately = false) => {
+    const applyUpdate = (prev) => prev.map(sc => {
+      if (sc._id === id) {
+        return {
+          ...sc,
+          lopaData: {
+            ...sc.lopaData,
+            [field]: value
+          }
+        };
+      }
+      return sc;
     });
+    scenariosRef.current = applyUpdate(scenariosRef.current || []);
+    setScenarios(applyUpdate);
     markDirty(`lopa:${id}`, () => saveLopaById(id));
+    if (saveImmediately) {
+      trackAutoSave(`lopa:${id}`, () => saveLopaById(id)).catch(() => {});
+    }
   };
 
   const handleArrayChange = (id, arrayName, index, field, value) => {
-    setScenarios(prev => {
-      const next = prev.map(sc => {
-        if (sc._id === id) {
-          const newArray = [...sc.lopaData[arrayName]];
-          newArray[index] = { ...newArray[index], [field]: value };
-          return {
-            ...sc,
-            lopaData: {
-              ...sc.lopaData,
-              [arrayName]: newArray
-            }
-          };
-        }
-        return sc;
-      });
-      scenariosRef.current = next;
-      return next;
+    const applyUpdate = (prev) => prev.map(sc => {
+      if (sc._id === id) {
+        const newArray = [...sc.lopaData[arrayName]];
+        newArray[index] = { ...newArray[index], [field]: value };
+        return {
+          ...sc,
+          lopaData: {
+            ...sc.lopaData,
+            [arrayName]: newArray
+          }
+        };
+      }
+      return sc;
     });
+    scenariosRef.current = applyUpdate(scenariosRef.current || []);
+    setScenarios(applyUpdate);
     markDirty(`lopa:${id}`, () => saveLopaById(id));
   };
 
   const addArrayItem = (id, arrayName, isIpl = false) => {
-    setScenarios(prev => {
-      const next = prev.map(sc => {
-        if (sc._id === id) {
-          const newArray = [...sc.lopaData[arrayName]];
-          newArray.push(isIpl ? { no: '', description: '', credit: 1 } : { description: '', credit: 1 });
-          return { ...sc, lopaData: { ...sc.lopaData, [arrayName]: newArray } };
-        }
-        return sc;
-      });
-      scenariosRef.current = next;
-      return next;
+    const applyUpdate = (prev) => prev.map(sc => {
+      if (sc._id === id) {
+        const newArray = [...sc.lopaData[arrayName]];
+        newArray.push(isIpl ? { no: '', description: '', credit: 1 } : { description: '', credit: 1 });
+        return { ...sc, lopaData: { ...sc.lopaData, [arrayName]: newArray } };
+      }
+      return sc;
     });
+    scenariosRef.current = applyUpdate(scenariosRef.current || []);
+    setScenarios(applyUpdate);
     markDirty(`lopa:${id}`, () => saveLopaById(id));
+    trackAutoSave(`lopa:${id}`, () => saveLopaById(id)).catch(() => {});
   };
 
   const removeArrayItem = (id, arrayName, index) => {
-    setScenarios(prev => {
-      const next = prev.map(sc => {
-        if (sc._id === id) {
-          const newArray = [...sc.lopaData[arrayName]];
-          newArray.splice(index, 1);
-          return { ...sc, lopaData: { ...sc.lopaData, [arrayName]: newArray } };
-        }
-        return sc;
-      });
-      scenariosRef.current = next;
-      return next;
+    const applyUpdate = (prev) => prev.map(sc => {
+      if (sc._id === id) {
+        const newArray = [...sc.lopaData[arrayName]];
+        newArray.splice(index, 1);
+        return { ...sc, lopaData: { ...sc.lopaData, [arrayName]: newArray } };
+      }
+      return sc;
     });
+    scenariosRef.current = applyUpdate(scenariosRef.current || []);
+    setScenarios(applyUpdate);
     markDirty(`lopa:${id}`, () => saveLopaById(id));
+    trackAutoSave(`lopa:${id}`, () => saveLopaById(id)).catch(() => {});
   };
 
   const handleBlur = async (id) => {
@@ -1031,7 +1027,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
                                 <button
                                   type="button"
                                   title={`Auto-apply Tolerability Matrix RTF (${getRtfForSeverity(getSeverityValue(sc, lopaMapping))})`}
-                                  onClick={() => handleLopaChange(sc._id, 'tolerance', getRtfForSeverity(getSeverityValue(sc, lopaMapping)))}
+                                  onClick={() => handleLopaChange(sc._id, 'tolerance', getRtfForSeverity(getSeverityValue(sc, lopaMapping)), true)}
                                   style={{
                                     position: 'absolute',
                                     right: '2px',
@@ -1066,7 +1062,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
                                 <button
                                   type="button"
                                   title={`Auto-apply CCPS calculated SIL ${getSuggestedSIL(rrf1)}`}
-                                  onClick={() => handleLopaChange(sc._id, 'requiredSil', getSuggestedSIL(rrf1))}
+                                  onClick={() => handleLopaChange(sc._id, 'requiredSil', getSuggestedSIL(rrf1), true)}
                                   style={{
                                     position: 'absolute',
                                     right: '2px',
@@ -1145,7 +1141,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
                                 <button
                                   type="button"
                                   title="Auto-apply CCPS calculated residual SIL"
-                                  onClick={() => handleLopaChange(sc._id, 'recommendationRequiredSil', rrf2 && parseFloat(rrf2) <= 1 ? '0' : getSuggestedSIL(rrf2))}
+                                  onClick={() => handleLopaChange(sc._id, 'recommendationRequiredSil', rrf2 && parseFloat(rrf2) <= 1 ? '0' : getSuggestedSIL(rrf2), true)}
                                   style={{
                                     position: 'absolute',
                                     right: '2px',

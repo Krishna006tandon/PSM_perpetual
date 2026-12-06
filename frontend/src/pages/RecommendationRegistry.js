@@ -175,11 +175,12 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
     );
   };
 
-  const saveRecScenarioById = (scId) => {
-    const latest = scenariosRef.current.find(s => s._id === scId);
+  const saveRecScenarioById = (scId, fallbackScenario = null) => {
+    const latest = scenariosRef.current.find(s => s._id === scId) || fallbackScenario;
     if (!latest) return Promise.resolve();
     const token = localStorage.getItem('token');
     const apiUrl = process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in';
+    const sanitizeType = (val) => (val === 'P' || val === 'M' ? val : '');
     return fetch(`${apiUrl}/api/scenarios/${scId}`, {
       method: 'PUT',
       headers: {
@@ -188,7 +189,7 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
       },
       body: JSON.stringify({
         additionalProtection: latest.additionalProtection || '',
-        additionalProtectionType: latest.additionalProtectionType || '',
+        additionalProtectionType: sanitizeType(latest.additionalProtectionType),
         inherentRiskS: latest.inherentRiskS || '',
         inherentRiskL: latest.inherentRiskL || '',
         inherentRiskRR: latest.inherentRiskRR || '',
@@ -207,127 +208,82 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
     const targetUnique = uniqueRecommendations.find(u => u._id === id || u.occurrences?.some(o => o._id === id));
     const targetIds = targetUnique?.occurrences ? targetUnique.occurrences.map(o => o._id) : [id];
 
-    setScenarios(prev => {
-      const next = prev.map(sc => {
-        if (targetIds.includes(sc._id)) {
-          if (isCustom) {
-            const newData = { ...(sc.recommendationData || {}) };
-            newData[field] = value;
-            return { ...sc, recommendationData: newData };
+    const applyUpdate = (prev) => prev.map(sc => {
+      if (targetIds.includes(sc._id)) {
+        if (isCustom) {
+          const newData = { ...(sc.recommendationData || {}) };
+          newData[field] = value;
+          return { ...sc, recommendationData: newData };
+        }
+        const updated = { ...sc, [field]: value };
+        if (field === 'inherentRiskS' || field === 'inherentRiskL') {
+          if (field === 'inherentRiskS') {
+            if (!updated.mitigatedRiskS || updated.mitigatedRiskS === sc.inherentRiskS) updated.mitigatedRiskS = value;
+            if (!updated.residualRiskS || updated.residualRiskS === sc.inherentRiskS) updated.residualRiskS = value;
           }
-          const updated = { ...sc, [field]: value };
-          if (field === 'inherentRiskS' || field === 'inherentRiskL') {
-            if (field === 'inherentRiskS') {
-              if (!updated.mitigatedRiskS || updated.mitigatedRiskS === sc.inherentRiskS) updated.mitigatedRiskS = value;
-              if (!updated.residualRiskS || updated.residualRiskS === sc.inherentRiskS) updated.residualRiskS = value;
-            }
-            if (field === 'inherentRiskL') {
-              if (!updated.mitigatedRiskL) updated.mitigatedRiskL = value;
-              if (!updated.residualRiskL) updated.residualRiskL = value;
-            }
-            updated.inherentRiskRR = calculateRiskScore(updated.inherentRiskS, updated.inherentRiskL);
-            updated.mitigatedRiskRR = calculateRiskScore(updated.mitigatedRiskS, updated.mitigatedRiskL);
-            updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
-          } else if (field === 'mitigatedRiskS' || field === 'mitigatedRiskL') {
-            if (field === 'mitigatedRiskS') {
-              updated.mitigatedRiskS = value;
-              if (!updated.residualRiskS || updated.residualRiskS === sc.mitigatedRiskS) {
-                updated.residualRiskS = value;
-              }
-            }
-            if (field === 'mitigatedRiskL') {
-              updated.mitigatedRiskL = value;
-            }
-            updated.mitigatedRiskRR = calculateRiskScore(updated.mitigatedRiskS, updated.mitigatedRiskL);
-            updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
-          } else if (field === 'residualRiskS' || field === 'residualRiskL') {
-            if (field === 'residualRiskS') {
+          if (field === 'inherentRiskL') {
+            if (!updated.mitigatedRiskL) updated.mitigatedRiskL = value;
+            if (!updated.residualRiskL) updated.residualRiskL = value;
+          }
+          updated.inherentRiskRR = calculateRiskScore(updated.inherentRiskS, updated.inherentRiskL);
+          updated.mitigatedRiskRR = calculateRiskScore(updated.mitigatedRiskS, updated.mitigatedRiskL);
+          updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
+        } else if (field === 'mitigatedRiskS' || field === 'mitigatedRiskL') {
+          if (field === 'mitigatedRiskS') {
+            updated.mitigatedRiskS = value;
+            if (!updated.residualRiskS || updated.residualRiskS === sc.mitigatedRiskS) {
               updated.residualRiskS = value;
             }
-            if (field === 'residualRiskL') {
-              updated.residualRiskL = value;
-            }
-            updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
           }
-          return updated;
+          if (field === 'mitigatedRiskL') {
+            updated.mitigatedRiskL = value;
+          }
+          updated.mitigatedRiskRR = calculateRiskScore(updated.mitigatedRiskS, updated.mitigatedRiskL);
+          updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
+        } else if (field === 'residualRiskS' || field === 'residualRiskL') {
+          if (field === 'residualRiskS') {
+            updated.residualRiskS = value;
+          }
+          if (field === 'residualRiskL') {
+            updated.residualRiskL = value;
+          }
+          updated.residualRiskRR = (updated.residualRiskS && updated.residualRiskL) ? calculateRiskScore(updated.residualRiskS, updated.residualRiskL) : '';
         }
-        return sc;
-      });
-      scenariosRef.current = next;
-      return next;
+        return updated;
+      }
+      return sc;
     });
 
+    const nextSnapshots = applyUpdate(scenariosRef.current || []);
+    scenariosRef.current = nextSnapshots;
+    setScenarios(applyUpdate);
+
     targetIds.forEach((scId) => {
-      markDirty(`rec:${scId}`, () => saveRecScenarioById(scId));
+      const snap = nextSnapshots.find(s => s._id === scId);
+      markDirty(`rec:${scId}`, () => saveRecScenarioById(scId, snap));
     });
   };
 
   const handleBlur = async (id, field, value, isCustom = false) => {
     try {
-      const token = localStorage.getItem('token');
-      const apiUrl = process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in';
       const targetUnique = uniqueRecommendations.find(u => u._id === id || u.occurrences?.some(o => o._id === id));
-      const targetScenarios = targetUnique?.occurrences || [scenariosRef.current.find(s => s._id === id)].filter(Boolean);
+      const targetIds = targetUnique?.occurrences ? targetUnique.occurrences.map(o => o._id) : [id];
 
-      for (const sc of targetScenarios) {
-        let payload = {};
-        if (isCustom) {
-          payload.recommendationData = { ...(sc.recommendationData || {}) };
-          payload.recommendationData[field] = value;
-        } else {
-          payload[field] = value;
-          if (field === 'inherentRiskS' || field === 'inherentRiskL') {
-            const s = field === 'inherentRiskS' ? value : sc.inherentRiskS;
-            const l = field === 'inherentRiskL' ? value : sc.inherentRiskL;
-            payload.inherentRiskS = s;
-            payload.inherentRiskL = l;
-            payload.inherentRiskRR = calculateRiskScore(s, l);
-            if (field === 'inherentRiskS') {
-              if (!sc.mitigatedRiskS || sc.mitigatedRiskS === sc.inherentRiskS) payload.mitigatedRiskS = value;
-              if (!sc.residualRiskS || sc.residualRiskS === sc.inherentRiskS) payload.residualRiskS = value;
-            }
-            if (field === 'inherentRiskL') {
-              if (!sc.mitigatedRiskL) payload.mitigatedRiskL = value;
-              if (!sc.residualRiskL) payload.residualRiskL = value;
-            }
-            const mS = payload.mitigatedRiskS || sc.mitigatedRiskS;
-            const mL = payload.mitigatedRiskL || sc.mitigatedRiskL;
-            payload.mitigatedRiskRR = calculateRiskScore(mS, mL);
-            const rS = payload.residualRiskS || sc.residualRiskS;
-            const rL = payload.residualRiskL || sc.residualRiskL;
-            payload.residualRiskRR = (rS && rL) ? calculateRiskScore(rS, rL) : '';
-          } else if (field === 'mitigatedRiskS' || field === 'mitigatedRiskL') {
-            const s = field === 'mitigatedRiskS' ? value : sc.mitigatedRiskS;
-            const l = field === 'mitigatedRiskL' ? value : sc.mitigatedRiskL;
-            payload.mitigatedRiskS = s;
-            payload.mitigatedRiskL = l;
-            payload.mitigatedRiskRR = calculateRiskScore(s, l);
-            if (field === 'mitigatedRiskS' && (!sc.residualRiskS || sc.residualRiskS === sc.mitigatedRiskS)) {
-              payload.residualRiskS = value;
-            }
-            const rS = payload.residualRiskS || sc.residualRiskS;
-            const rL = sc.residualRiskL;
-            payload.residualRiskRR = (rS && rL) ? calculateRiskScore(rS, rL) : '';
-          } else if (field === 'residualRiskS' || field === 'residualRiskL') {
-            const s = field === 'residualRiskS' ? value : (sc.residualRiskS || '');
-            const l = field === 'residualRiskL' ? value : (sc.residualRiskL || '');
-            payload.residualRiskS = s;
-            payload.residualRiskL = l;
-            payload.residualRiskRR = (s && l) ? calculateRiskScore(s, l) : '';
-          }
-        }
-
-        await trackAutoSave(`rec:${sc._id}`, () =>
-          fetch(`${apiUrl}/api/scenarios/${sc._id}`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`
-            },
-            body: JSON.stringify(payload)
-          })
-        );
+      const currentSc = (scenariosRef.current || []).find(s => s._id === id);
+      const currentVal = isCustom ? currentSc?.recommendationData?.[field] : currentSc?.[field];
+      if (!currentSc || currentVal !== value) {
+        handleCellChange(id, field, value, isCustom);
       }
+
+      const targetScenarios = targetIds
+        .map(scId => (scenariosRef.current || []).find(s => s._id === scId))
+        .filter(Boolean);
+
+      await Promise.all(
+        targetScenarios.map(sc =>
+          trackAutoSave(`rec:${sc._id}`, () => saveRecScenarioById(sc._id, sc))
+        )
+      );
     } catch (error) {
       console.error('Failed to save scenario:', error);
     }

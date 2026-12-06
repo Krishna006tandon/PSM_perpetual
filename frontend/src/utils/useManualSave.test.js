@@ -114,4 +114,47 @@ describe('useManualSave & ManualSaveButton', () => {
     });
     expect(container.textContent).toContain('Saved ✓');
   });
+
+  test('keeps newer edit dirty when an earlier in-flight autosave completes', async () => {
+    let resolveFirstSave;
+    let callCount = 0;
+    const deferredSaveFn = jest.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise((resolve) => {
+          resolveFirstSave = resolve;
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200 });
+    });
+
+    await act(async () => {
+      root.render(<TestHarness onSaveFn={deferredSaveFn} />);
+    });
+
+    // Start in-flight autosave for field A on scenario:1
+    await act(async () => {
+      container.querySelector('[data-testid="trigger-autosave"]').click();
+    });
+
+    // Edit field B on scenario:1 while field A save is still in flight
+    await act(async () => {
+      container.querySelector('[data-testid="mark-dirty"]').click();
+    });
+
+    // Complete field A's earlier autosave
+    await act(async () => {
+      resolveFirstSave({ ok: true, status: 200 });
+    });
+
+    // Field B must remain dirty so clicking Save persists it
+    expect(container.textContent).toContain('Save (1)');
+
+    await act(async () => {
+      container.querySelector('button').click();
+    });
+
+    expect(deferredSaveFn).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('Saved ✓');
+  });
 });

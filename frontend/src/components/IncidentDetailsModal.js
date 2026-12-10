@@ -608,7 +608,7 @@ export default function IncidentDetailsModal({ isOpen, onClose, incident, onOpen
                     cursor: 'pointer'
                   }}
                 >
-                  🔬 Open Why-Why RCA Workspace
+                  🔬 Open RCA &amp; Diagrams
                 </button>
               )}
             </div>

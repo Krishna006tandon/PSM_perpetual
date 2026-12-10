@@ -851,7 +851,7 @@ export default function InvestigationWorkspaceModal({
         <div className="rca-header">
           <div>
             <div className="rca-header-badges">
-              <span className="rca-stage-pill">Stage 3A – 5-Why Investigation</span>
+              <span className="rca-stage-pill">Stage 3A – Multi-Method RCA &amp; Diagrams</span>
               <span className="rca-inc-badge">{incident.incidentNumber}</span>
               <span className="rca-tier-pill" style={getTierPillStyle(classificationCat)}>
                 {classificationCat}

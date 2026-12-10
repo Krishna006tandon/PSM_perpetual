@@ -168,7 +168,7 @@ export default function IncidentDashboard({ currentUser, onBack, onOpenMoc }) {
               <span className="badge-standard">ANSI/API RP 754 & OSHA 1910.119(m)</span>
             </div>
             <p className="incident-sub-heading">
-              First Incident Reporting (FIR), 7-Day SLA Governance, Cross-Functional Team Triage & Why-Why RCA
+              First Incident Reporting (FIR), 7-Day SLA Governance, Cross-Functional Team Triage &amp; Multi-Method RCA (5-Why, FTA, Fishbone, Radar)
             </p>
           </div>
         </div>
@@ -482,13 +482,13 @@ export default function IncidentDashboard({ currentUser, onBack, onOpenMoc }) {
                         ⏱️ Timeline & PHA
                       </button>
 
-                      {/* 4. why why wala tab */}
+                      {/* 4. RCA & Diagrams tab */}
                       <button
                         className="btn-action-rca"
                         onClick={() => setSelectedIncidentForInvestigation(inc)}
-                        title="Open Stage 3A Why-Why RCA Investigation Workspace"
+                        title="Open Stage 3A RCA Workspace (5-Why, FTA, Fishbone & Radar)"
                       >
-                        🔬 Why-Why RCA
+                        🔬 RCA &amp; Diagrams
                       </button>
 
                       {/* 5. barrier wala tab */}

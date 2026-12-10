@@ -48,6 +48,16 @@ const whyWhyNodeSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  ftaGateType: {
+    type: String,
+    enum: ['NONE', 'OR', 'AND'],
+    default: 'OR'
+  },
+  ftaNodeType: {
+    type: String,
+    enum: ['auto', 'top_event', 'intermediate', 'basic_event', 'undeveloped'],
+    default: 'auto'
+  },
   evidence: [{
     title: String,
     fileUrl: String,

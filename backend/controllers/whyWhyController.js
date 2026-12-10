@@ -5,6 +5,8 @@ const { API_754_CAUSAL_FACTORS } = require('../utils/api754Helper');
 
 const VALID_STATUSES = ['Exploring', 'Validated', 'Disproven', 'Inconclusive'];
 const VALID_ROOT_CAUSE_TYPES = ['None', 'Primary Root Cause', 'Secondary Root Cause', 'Contributing Factor'];
+const VALID_FTA_GATES = ['NONE', 'OR', 'AND'];
+const VALID_FTA_NODE_TYPES = ['auto', 'top_event', 'intermediate', 'basic_event', 'undeveloped'];
 
 const validateObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -171,7 +173,7 @@ exports.createWhyWhyNode = async (req, res) => {
       return res.status(404).json({ error: 'Incident not found' });
     }
 
-    const { parentId, statement, status, notes, api754Category, api754Subcategory } = req.body;
+    const { parentId, statement, status, notes, api754Category, api754Subcategory, ftaGateType, ftaNodeType } = req.body;
     const trimmedStatement = String(statement || '').trim();
     if (!trimmedStatement) {
       return res.status(400).json({ error: 'Why statement cannot be empty.' });
@@ -202,6 +204,8 @@ exports.createWhyWhyNode = async (req, res) => {
     const { isRootCause, rootCauseType } = normalizeRootCauseFields(req.body);
     const causal = normalizeCausalFactor(api754Category, api754Subcategory);
     const nodeStatus = VALID_STATUSES.includes(status) ? status : 'Exploring';
+    const resolvedGate = VALID_FTA_GATES.includes(ftaGateType) ? ftaGateType : 'OR';
+    const resolvedFtaNodeType = VALID_FTA_NODE_TYPES.includes(ftaNodeType) ? ftaNodeType : 'auto';
     const actor = req.body.createdBy || req.user?.name || incident.cft?.leader?.name || 'CFT Investigator';
 
     const newNode = new WhyWhyNode({
@@ -215,6 +219,8 @@ exports.createWhyWhyNode = async (req, res) => {
       rootCauseType,
       api754Category: causal.api754Category,
       api754Subcategory: causal.api754Subcategory,
+      ftaGateType: resolvedGate,
+      ftaNodeType: resolvedFtaNodeType,
       notes: String(notes || '').trim(),
       evidence: Array.isArray(req.body.evidence) ? req.body.evidence : [],
       createdBy: actor
@@ -258,6 +264,8 @@ exports.updateWhyWhyNode = async (req, res) => {
     const prevRootCauseType = node.rootCauseType;
     const prevCategory = node.api754Category;
     const prevStatus = node.status;
+    const prevGate = node.ftaGateType || 'OR';
+    const prevFtaNodeType = node.ftaNodeType || 'auto';
 
     if (Object.prototype.hasOwnProperty.call(req.body, 'statement')) {
       const trimmed = String(req.body.statement || '').trim();
@@ -297,6 +305,20 @@ exports.updateWhyWhyNode = async (req, res) => {
       node.api754Subcategory = causal.api754Subcategory;
     }
 
+    if (Object.prototype.hasOwnProperty.call(req.body, 'ftaGateType')) {
+      if (!VALID_FTA_GATES.includes(req.body.ftaGateType)) {
+        return res.status(400).json({ error: `Invalid FTA gate type. Expected one of: ${VALID_FTA_GATES.join(', ')}` });
+      }
+      node.ftaGateType = req.body.ftaGateType;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body, 'ftaNodeType')) {
+      if (!VALID_FTA_NODE_TYPES.includes(req.body.ftaNodeType)) {
+        return res.status(400).json({ error: `Invalid FTA node type. Expected one of: ${VALID_FTA_NODE_TYPES.join(', ')}` });
+      }
+      node.ftaNodeType = req.body.ftaNodeType;
+    }
+
     const updatedNode = await node.save();
 
     const actor = req.body.updatedBy || req.user?.name || incident.cft?.leader?.name || 'CFT Investigator';
@@ -306,6 +328,8 @@ exports.updateWhyWhyNode = async (req, res) => {
     if (prevCategory !== updatedNode.api754Category && updatedNode.api754Category) {
       changes.push(`API 754 Causal Factor: ${updatedNode.api754Category}${updatedNode.api754Subcategory ? ' / ' + updatedNode.api754Subcategory : ''}`);
     }
+    if (prevGate !== updatedNode.ftaGateType) changes.push(`FTA Gate: ${prevGate} → ${updatedNode.ftaGateType}`);
+    if (prevFtaNodeType !== updatedNode.ftaNodeType) changes.push(`FTA Event Type: ${updatedNode.ftaNodeType}`);
 
     if (changes.length > 0) {
       incident.auditTrail.push({

@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { getApiUrl, safeFetchJson } from '../utils/apiConfig';
 import WhyWhyTreeDiagram from './WhyWhyTreeDiagram';
+import FaultTreeDiagram from './FaultTreeDiagram';
+import FishboneDiagram from './FishboneDiagram';
+import RadialCausalRadar from './RadialCausalRadar';
 import './InvestigationWorkspaceModal.css';
 
 const API_URL = getApiUrl();
@@ -169,7 +172,14 @@ export default function InvestigationWorkspaceModal({
   const [error, setError] = useState(null);
   const [bannerSuccess, setBannerSuccess] = useState(null);
 
-  const [activeView, setActiveView] = useState('tree'); // 'tree' | 'matrix'
+  const [activeView, setActiveView] = useState('tree'); // 'tree' | 'diagram' | 'matrix'
+  const [diagramType, setDiagramType] = useState(() => {
+    try {
+      return localStorage.getItem('psm_rca_diagram_type') || 'whywhy';
+    } catch {
+      return 'whywhy';
+    }
+  }); // 'whywhy' | 'fta' | 'fishbone' | 'radar'
   const [treeFilter, setTreeFilter] = useState('all'); // 'all' | 'root' | 'exploring' | 'disproven'
   const [collapsedNodeIds, setCollapsedNodeIds] = useState({});
 
@@ -189,6 +199,8 @@ export default function InvestigationWorkspaceModal({
     rootCauseType: 'None',
     api754Category: '',
     api754Subcategory: '',
+    ftaGateType: 'OR',
+    ftaNodeType: 'auto',
     notes: ''
   });
 
@@ -267,6 +279,8 @@ export default function InvestigationWorkspaceModal({
         rootCauseType: selectedNode.rootCauseType || 'None',
         api754Category: selectedNode.api754Category || '',
         api754Subcategory: selectedNode.api754Subcategory || '',
+        ftaGateType: selectedNode.ftaGateType || 'OR',
+        ftaNodeType: selectedNode.ftaNodeType || 'auto',
         notes: selectedNode.notes || ''
       });
       // Auto-expand taxonomy if already tagged or marked Root Cause; otherwise keep compact
@@ -470,6 +484,8 @@ export default function InvestigationWorkspaceModal({
         rootCauseType: editForm.rootCauseType,
         api754Category: editForm.api754Category,
         api754Subcategory: editForm.api754Subcategory,
+        ftaGateType: editForm.ftaGateType,
+        ftaNodeType: editForm.ftaNodeType,
         notes: editForm.notes
       },
       'Node details saved.'
@@ -872,7 +888,7 @@ export default function InvestigationWorkspaceModal({
               className={`rca-tab-btn ${activeView === 'diagram' ? 'active' : ''}`}
               onClick={() => setActiveView('diagram')}
             >
-              🗺️ Visual Tree Diagram
+              🗺️ Visual Diagrams (Tree · FTA · Fishbone · Radar)
             </button>
             <button
               type="button"
@@ -1139,6 +1155,47 @@ export default function InvestigationWorkspaceModal({
                     )}
                   </div>
 
+                  {/* Step 4.5: FTA Logic Gate & Symbol Controls */}
+                  <div className="rca-field-group" style={{ background: '#f8fafc', padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                    <label className="rca-field-label" style={{ marginBottom: '6px' }}>
+                      ⚡ FTA Logic Gate &amp; Event Symbol (Synced with Fault Tree)
+                    </label>
+                    <div style={{ display: 'grid', gridTemplateColumns: isRootAnchorSelected ? '1fr' : '1fr 1fr', gap: '8px' }}>
+                      <select
+                        className="rca-select"
+                        disabled={saving}
+                        value={editForm.ftaGateType || 'OR'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEditForm((prev) => ({ ...prev, ftaGateType: val }));
+                          patchSelectedNode({ ftaGateType: val }, `FTA Gate set to ${val}`);
+                        }}
+                      >
+                        <option value="OR">OR Gate (Any child triggers)</option>
+                        <option value="AND">AND Gate (All children required)</option>
+                        <option value="NONE">No Gate (Linear)</option>
+                      </select>
+
+                      {!isRootAnchorSelected && (
+                        <select
+                          className="rca-select"
+                          disabled={saving}
+                          value={editForm.ftaNodeType || 'auto'}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditForm((prev) => ({ ...prev, ftaNodeType: val }));
+                            patchSelectedNode({ ftaNodeType: val }, `FTA Symbol updated`);
+                          }}
+                        >
+                          <option value="auto">Symbol: Auto</option>
+                          <option value="basic_event">Circle (Basic Event)</option>
+                          <option value="undeveloped">Diamond (Undeveloped)</option>
+                          <option value="intermediate">Rectangle (Intermediate)</option>
+                        </select>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Step 5: Progressive Accordion for Notes & Evidence */}
                   <div className="rca-accordion-box">
                     <button
@@ -1250,20 +1307,115 @@ export default function InvestigationWorkspaceModal({
             </div>
           </div>
         ) : activeView === 'diagram' ? (
-          <WhyWhyTreeDiagram
-            incident={incident}
-            nodes={nodes}
-            currentUser={currentUser}
-            causalFactors={causalFactors}
-            onAddChildNode={handleAddChildFromDiagram}
-            onUpdateNode={handleUpdateNodeFromDiagram}
-            onDeleteNode={handleDeleteNodeFromDiagram}
-            onSelectNodeAndEdit={(nodeId) => {
-              setSelectedNodeId(nodeId);
-              setActiveView('tree');
-            }}
-            onCreateCapaFromNode={onCreateCapaFromNode}
-          />
+          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+            {/* Diagram Visualization Mode Switcher */}
+            <div
+              style={{
+                padding: '8px 22px',
+                background: '#f8fafc',
+                borderBottom: '1px solid #e2e8f0',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '10px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.78rem', fontWeight: '800', color: '#475569' }}>
+                  Diagram Style:
+                </span>
+                {[
+                  { id: 'whywhy', label: '🗺️ Why-Why Tree' },
+                  { id: 'fta', label: '⚡ Fault Tree (FTA)' },
+                  { id: 'fishbone', label: '🦴 Fishbone (Ishikawa)' },
+                  { id: 'radar', label: '🎯 Radial Causal Radar' }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`rca-filter-pill ${diagramType === opt.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setDiagramType(opt.id);
+                      try {
+                        localStorage.setItem('psm_rca_diagram_type', opt.id);
+                      } catch {}
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: '600' }}>
+                All 4 diagrams sync live with your Stage 3A &amp; Stage 3C backend data
+              </span>
+            </div>
+
+            {diagramType === 'whywhy' && (
+              <WhyWhyTreeDiagram
+                incident={incident}
+                nodes={nodes}
+                currentUser={currentUser}
+                causalFactors={causalFactors}
+                onAddChildNode={handleAddChildFromDiagram}
+                onUpdateNode={handleUpdateNodeFromDiagram}
+                onDeleteNode={handleDeleteNodeFromDiagram}
+                onSelectNodeAndEdit={(nodeId) => {
+                  setSelectedNodeId(nodeId);
+                  setActiveView('tree');
+                }}
+                onCreateCapaFromNode={onCreateCapaFromNode}
+              />
+            )}
+
+            {diagramType === 'fta' && (
+              <FaultTreeDiagram
+                incident={incident}
+                nodes={nodes}
+                causalFactors={causalFactors}
+                onAddChildNode={handleAddChildFromDiagram}
+                onUpdateNode={handleUpdateNodeFromDiagram}
+                onDeleteNode={handleDeleteNodeFromDiagram}
+                onSelectNodeAndEdit={(nodeId) => {
+                  setSelectedNodeId(nodeId);
+                  setActiveView('tree');
+                }}
+                onCreateCapaFromNode={onCreateCapaFromNode}
+              />
+            )}
+
+            {diagramType === 'fishbone' && (
+              <FishboneDiagram
+                incident={incident}
+                nodes={nodes}
+                causalFactors={causalFactors}
+                onAddChildNode={handleAddChildFromDiagram}
+                onUpdateNode={handleUpdateNodeFromDiagram}
+                onDeleteNode={handleDeleteNodeFromDiagram}
+                onSelectNodeAndEdit={(nodeId) => {
+                  setSelectedNodeId(nodeId);
+                  setActiveView('tree');
+                }}
+                onCreateCapaFromNode={onCreateCapaFromNode}
+              />
+            )}
+
+            {diagramType === 'radar' && (
+              <RadialCausalRadar
+                incident={incident}
+                nodes={nodes}
+                causalFactors={causalFactors}
+                onAddChildNode={handleAddChildFromDiagram}
+                onUpdateNode={handleUpdateNodeFromDiagram}
+                onDeleteNode={handleDeleteNodeFromDiagram}
+                onSelectNodeAndEdit={(nodeId) => {
+                  setSelectedNodeId(nodeId);
+                  setActiveView('tree');
+                }}
+                onCreateCapaFromNode={onCreateCapaFromNode}
+              />
+            )}
+          </div>
         ) : (
           /* View 2: Root Causes Matrix */
           <div className="rca-matrix-pane">

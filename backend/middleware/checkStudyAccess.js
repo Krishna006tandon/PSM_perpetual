@@ -6,10 +6,8 @@ const Study = require('../models/Study');
 module.exports = async function(req, res, next) {
   try {
     const user = await User.findById(req.user.userId);
-    const userRole = (user && user.role) ? user.role.toLowerCase() : '';
-    if (user && (userRole === 'admin' || userRole === 'superadmin' || userRole === 'owner')) {
-      return next(); // Admins / SuperAdmins can access any study
-    }
+    const userRole = (user && user.role) ? user.role.trim().toLowerCase() : '';
+    const isOrgAdmin = Boolean(user && (userRole === 'admin' || userRole === 'superadmin' || userRole === 'owner'));
 
     // Determine the study ID from the request
     let studyId = null;
@@ -21,10 +19,12 @@ module.exports = async function(req, res, next) {
     }
 
     if (!studyId) {
+      if (isOrgAdmin) req.studyRole = user.role;
       return next();
     }
 
     if (!mongoose.Types.ObjectId.isValid(studyId)) {
+      if (isOrgAdmin) return next();
       return res.status(400).json({ message: 'Invalid Study ID format' });
     }
 
@@ -50,26 +50,41 @@ module.exports = async function(req, res, next) {
       } else if (req.baseUrl.includes('/api/teams')) {
         const TeamMember = require('../models/TeamMember');
         itemDoc = await TeamMember.findById(studyId).select('studyId');
+      } else if (req.baseUrl.includes('/api/bowtie')) {
+        const BowTie = require('../models/BowTie');
+        itemDoc = await BowTie.findById(studyId).select('studyId');
       }
       if (itemDoc && itemDoc.studyId) {
         studyId = itemDoc.studyId;
         studyDoc = await Study.findById(studyId);
       }
     }
+
+    req.studyId = String(studyId);
+
+    if (isOrgAdmin) {
+      req.studyRole = user.role;
+      return next(); // Admins / SuperAdmins can access any study
+    }
+
+    const userEmail = user && user.email ? user.email.trim() : '';
+    const membership = userEmail
+      ? await TeamMember.findOne({
+          studyId: studyId,
+          email: { $regex: new RegExp(`^${userEmail.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i') }
+        }).select('role')
+      : null;
+
+    req.studyRole = (membership && membership.role) ? membership.role : (user ? user.role : '');
+
     if (studyDoc && user && studyDoc.companyCode && user.companyCode && 
         studyDoc.companyCode.trim().toLowerCase() === user.companyCode.trim().toLowerCase()) {
       return next();
     }
 
-    const userEmail = user && user.email ? user.email.trim() : '';
     if (!userEmail) {
       return res.status(403).json({ message: 'Access denied: User email not found.' });
     }
-
-    const membership = await TeamMember.findOne({
-      studyId: studyId,
-      email: { $regex: new RegExp(`^${userEmail.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i') }
-    });
     
     if (!membership) {
       return res.status(403).json({ message: 'Access denied: You are not a team member of this study.' });

@@ -58,8 +58,8 @@ export default function RaiseTicketModal({ isOpen, onClose, currentUser, activeS
         alert(`File "${file.name}" is not an image.`);
         continue;
       }
-      if (file.size > 15 * 1024 * 1024) {
-        alert(`Image "${file.name}" exceeds 15MB limit.`);
+      if (file.size > 10 * 1024 * 1024 * 1024) {
+        alert(`Image "${file.name}" exceeds 10GB limit.`);
         continue;
       }
       if (selectedImages.length + validImages.length >= 5) {

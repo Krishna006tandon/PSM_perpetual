@@ -32,7 +32,7 @@ const ticketStorage = multer.diskStorage({
 
 const ticketUpload = multer({
   storage: ticketStorage,
-  limits: { fileSize: 15 * 1024 * 1024 }, // 15MB per file
+  limits: { fileSize: 10 * 1024 * 1024 * 1024 }, // 10GB per file
   fileFilter: (req, file, cb) => {
     if (file.mimetype && file.mimetype.startsWith('image/')) {
       return cb(null, true);

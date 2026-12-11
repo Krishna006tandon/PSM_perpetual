@@ -11,11 +11,20 @@ const adminRoutes = require('./routes/adminRoutes');
 const app = express();
 
 // Middleware
-app.use(cors());
-app.use(compression());
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use(cors({
+  origin: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization']
+}));
+app.use(compression({
+  filter: (req, res) => {
+    if (req.path && req.path.startsWith('/uploads')) return false;
+    return compression.filter(req, res);
+  }
+}));
+app.use(express.json({ limit: '10gb' }));
+app.use(express.urlencoded({ limit: '10gb', extended: true }));
+app.use('/uploads', express.static(path.join(__dirname, 'uploads'), { acceptRanges: true }));
 
 // Routes from HEAD
 const mocRoutes = require('./routes/mocRoutes');
@@ -68,6 +77,19 @@ app.use('/api/bowtie', bowtieRoutes);
 app.use('/api/tickets', ticketRoutes);
 
 // Database connection
+// Global JSON error handler so CORS headers and readable error details are preserved
+app.use((err, req, res, next) => {
+  console.error('Unhandled Express error:', err);
+  if (!res.headersSent) {
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  const status = err.status || err.statusCode || 500;
+  res.status(status).json({
+    message: err.message || 'Internal Server Error'
+  });
+});
+
 const { initBackupScheduler } = require('./services/backupService');
 const MONGODB_URI = process.env.MONGO_URI || process.env.MONGODB_URI;
 const PORT = process.env.PORT || 5000;
@@ -77,8 +99,11 @@ mongoose.connect(MONGODB_URI)
     console.log('✅ Connected to MongoDB Atlas successfully.');
     // Start automated daily 6:00 PM IST backup scheduler
     initBackupScheduler();
-    app.listen(PORT, () => {
+    const httpServer = app.listen(PORT, () => {
       console.log(`🚀 Server is running on port ${PORT}`);
+      httpServer.requestTimeout = 0;
+      httpServer.headersTimeout = 0;
+      httpServer.setTimeout(0);
     });
   })
   .catch(err => {

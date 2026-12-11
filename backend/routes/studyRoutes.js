@@ -42,6 +42,40 @@ async function buildAccessibleStudiesQuery(userId, companyCode) {
   };
 }
 
+async function attachMyRoleToStudies(studies, userId) {
+  const User = require('../models/User');
+  const TeamMember = require('../models/TeamMember');
+
+  const user = await User.findById(userId).select('role email').lean();
+  const userRole = user?.role || '';
+  const lowerRole = userRole.trim().toLowerCase();
+  const isOrgAdmin = ['admin', 'superadmin', 'owner'].includes(lowerRole);
+
+  if (isOrgAdmin || !user?.email || studies.length === 0) {
+    return studies.map(s => {
+      const obj = s.toObject ? s.toObject() : { ...s };
+      obj.myRole = userRole;
+      return obj;
+    });
+  }
+
+  const studyIds = studies.map(s => s._id);
+  const escapedEmail = user.email.trim().replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+  const memberships = await TeamMember.find({
+    studyId: { $in: studyIds },
+    email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') }
+  }).select('studyId role').lean();
+
+  const roleByStudyId = new Map();
+  memberships.forEach(m => roleByStudyId.set(String(m.studyId), m.role));
+
+  return studies.map(s => {
+    const obj = s.toObject ? s.toObject() : { ...s };
+    obj.myRole = roleByStudyId.get(String(obj._id)) || userRole;
+    return obj;
+  });
+}
+
 // GET recent studies
 router.get('/recent', async (req, res) => {
   try {
@@ -50,7 +84,8 @@ router.get('/recent', async (req, res) => {
     const filter = await buildAccessibleStudiesQuery(req.user.userId, req.user.companyCode);
     const query = Study.find(filter).sort({ lastAccessed: -1, updatedAt: -1 });
     const studies = limit > 0 ? await query.limit(limit) : await query;
-    res.json(studies);
+    const enriched = await attachMyRoleToStudies(studies, req.user.userId);
+    res.json(enriched);
   } catch (err) {
     console.error('Error fetching studies:', err);
     res.status(500).json({ message: err.message });
@@ -64,7 +99,8 @@ router.get('/all', async (req, res) => {
     const studies = await Study.find(filter)
       .select('_id studyName projectName clientName facility plantUnit phaType studyStatus lastAccessed updatedAt')
       .sort({ projectName: 1, studyName: 1 });
-    res.json(studies);
+    const enriched = await attachMyRoleToStudies(studies, req.user.userId);
+    res.json(enriched);
   } catch (err) {
     console.error('Error fetching all studies:', err);
     res.status(500).json({ message: err.message });
@@ -78,7 +114,8 @@ router.get('/', async (req, res) => {
     const studies = await Study.find(filter)
       .select('_id studyName projectName clientName facility plantUnit phaType studyStatus lastAccessed updatedAt')
       .sort({ projectName: 1, studyName: 1 });
-    res.json(studies);
+    const enriched = await attachMyRoleToStudies(studies, req.user.userId);
+    res.json(enriched);
   } catch (err) {
     console.error('Error fetching all studies:', err);
     res.status(500).json({ message: err.message });
@@ -171,7 +208,8 @@ router.get('/:id', async (req, res) => {
     if (!study) {
       return res.status(404).json({ message: 'Study not found' });
     }
-    res.json(study);
+    const [enriched] = await attachMyRoleToStudies([study], req.user.userId);
+    res.json(enriched);
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -299,6 +337,8 @@ const { sortNodes } = require('../utils/nodeSortHelper');
 // GET full export data for a study
 router.get('/:id/full-export-data', async (req, res) => {
   try {
+    req.setTimeout(0);
+    res.setTimeout(0);
     const studyId = req.params.id;
     const zlib = require('zlib');
     const Study = require('../models/Study');
@@ -407,6 +447,8 @@ router.post('/:id/revisions', async (req, res) => {
 // GET complete study backup JSON (all modules, custom maps, BowTies, Risk Criteria, Columns)
 router.get('/:id/backup-export', requireAdmin, async (req, res) => {
   try {
+    req.setTimeout(0);
+    res.setTimeout(0);
     const zlib = require('zlib');
     const payload = await exportStudyBackupData(req.params.id);
     if (!payload) {

@@ -1,3 +1,6 @@
+const mongoose = require('mongoose');
+const TeamMember = require('../models/TeamMember');
+
 const STUDY_EDITOR_ROLES = new Set([
   'admin',
   'superadmin',
@@ -15,13 +18,105 @@ const isStudyEditor = (role) => STUDY_EDITOR_ROLES.has(normalizeRole(role));
 const isAdminRole = (role) => ADMIN_ROLES.has(normalizeRole(role));
 const isActionOwner = (role) => ACTION_OWNER_ROLES.has(normalizeRole(role));
 
-const requireStudyEditor = (req, res, next) => {
-  if (!req.user || !isStudyEditor(req.user.role)) {
-    return res.status(403).json({
-      message: 'Read-only access: Only Admin, Project Manager, or Scribe can modify study data.'
-    });
+async function resolveEffectiveRole(req) {
+  if (!req.user) return '';
+  if (isAdminRole(req.user.role)) return req.user.role;
+  if (req.studyRole) return req.studyRole;
+
+  let studyId = req.studyId || req.params?.studyId || req.params?.targetStudyId || null;
+
+  // Fallback for routes mounted without checkStudyAccess (e.g., /api/columns, /api/documents, /api/risk-criteria, /api/bowtie/detail/:id)
+  if (!studyId && req.params?.id && mongoose.Types.ObjectId.isValid(req.params.id)) {
+    const base = req.baseUrl || '';
+    const candidateId = req.params.id;
+    if (base.includes('/api/studies')) {
+      studyId = candidateId;
+    } else if (base.includes('/api/documents')) {
+      const StudyDocument = require('../models/StudyDocument');
+      const doc = await StudyDocument.findById(candidateId).select('studyId').lean();
+      if (doc?.studyId) studyId = doc.studyId;
+    } else if (base.includes('/api/bowtie')) {
+      const BowTie = require('../models/BowTie');
+      const bt = await BowTie.findById(candidateId).select('studyId').lean();
+      if (bt?.studyId) studyId = bt.studyId;
+    } else if (base.includes('/api/scenarios')) {
+      const Scenario = require('../models/Scenario');
+      const sc = await Scenario.findById(candidateId).select('studyId').lean();
+      if (sc?.studyId) studyId = sc.studyId;
+    } else if (base.includes('/api/nodes')) {
+      const Node = require('../models/Node');
+      const n = await Node.findById(candidateId).select('studyId').lean();
+      if (n?.studyId) studyId = n.studyId;
+    } else if (base.includes('/api/deviations')) {
+      const Deviation = require('../models/Deviation');
+      const d = await Deviation.findById(candidateId).select('studyId').lean();
+      if (d?.studyId) studyId = d.studyId;
+    } else if (base.includes('/api/causes')) {
+      const Cause = require('../models/Cause');
+      const c = await Cause.findById(candidateId).select('studyId').lean();
+      if (c?.studyId) studyId = c.studyId;
+    } else if (base.includes('/api/teams')) {
+      const tm = await TeamMember.findById(candidateId).select('studyId').lean();
+      if (tm?.studyId) studyId = tm.studyId;
+    }
   }
-  next();
+
+  // Also check explicit studyId inside URL path if router.use ran before param parsing
+  if (!studyId && req.path) {
+    const firstSeg = req.path.split('/').filter(Boolean)[0];
+    if (firstSeg && mongoose.Types.ObjectId.isValid(firstSeg)) {
+      const base = req.baseUrl || '';
+      if (base.includes('/api/studies') || base.includes('/api/columns') || base.includes('/api/risk-criteria')) {
+        studyId = firstSeg;
+      } else if (base.includes('/api/documents')) {
+        const StudyDocument = require('../models/StudyDocument');
+        const doc = await StudyDocument.findById(firstSeg).select('studyId').lean();
+        studyId = doc?.studyId || firstSeg;
+      } else if (base.includes('/api/bowtie') && req.path.includes('/detail/')) {
+        const detailId = req.path.split('/').filter(Boolean)[1];
+        if (detailId && mongoose.Types.ObjectId.isValid(detailId)) {
+          const BowTie = require('../models/BowTie');
+          const bt = await BowTie.findById(detailId).select('studyId').lean();
+          if (bt?.studyId) studyId = bt.studyId;
+        }
+      } else if (base.includes('/api/bowtie') && req.path.includes('/study/')) {
+        const stId = req.path.split('/').filter(Boolean)[1];
+        if (stId && mongoose.Types.ObjectId.isValid(stId)) studyId = stId;
+      }
+    }
+  }
+
+  if (studyId && mongoose.Types.ObjectId.isValid(studyId) && req.user.email) {
+    const escaped = String(req.user.email).trim().replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+    const membership = await TeamMember.findOne({
+      studyId,
+      email: { $regex: new RegExp(`^${escaped}$`, 'i') }
+    }).select('role').lean();
+    if (membership?.role) {
+      req.studyRole = membership.role;
+      return membership.role;
+    }
+  }
+
+  return req.user.role || '';
+}
+
+const requireStudyEditor = async (req, res, next) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+    const effectiveRole = await resolveEffectiveRole(req);
+    if (!isStudyEditor(effectiveRole)) {
+      return res.status(403).json({
+        message: 'Read-only access: Only Admin, Project Manager, or Scribe can modify study data.'
+      });
+    }
+    next();
+  } catch (err) {
+    console.error('Role authorization error:', err);
+    res.status(500).json({ message: 'Authorization check failed' });
+  }
 };
 
 const requireAdmin = (req, res, next) => {
@@ -38,6 +133,7 @@ module.exports = {
   isStudyEditor,
   isAdminRole,
   isActionOwner,
+  resolveEffectiveRole,
   requireStudyEditor,
   requireAdmin
 };

@@ -3,7 +3,7 @@ const router = express.Router();
 const Scenario = require('../models/Scenario');
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
-const { isStudyEditor, isActionOwner, requireStudyEditor } = require('../middleware/roleAuth');
+const { isStudyEditor, isActionOwner, resolveEffectiveRole, requireStudyEditor } = require('../middleware/roleAuth');
 const { syncBowTiesFromPHA } = require('../services/bowtieSyncService');
 
 const getMapOrObjVal = (mapOrObj, key) => {
@@ -18,13 +18,13 @@ const getMapOrObjEntries = (mapOrObj) => {
   return { ...mapOrObj };
 };
 
-const buildActionHistoryEntries = (existing, incoming, user, explicitComment = '') => {
+const buildActionHistoryEntries = (existing, incoming, user, explicitComment = '', effectiveRole = '') => {
   const entries = [];
   const baseActor = {
     updatedByUserId: user?.userId || undefined,
     updatedByName: user?.name || user?.email || 'User',
     updatedByEmail: user?.email || '',
-    updatedByRole: user?.role || '',
+    updatedByRole: effectiveRole || user?.role || '',
     updatedAt: new Date()
   };
 
@@ -311,8 +311,9 @@ router.put('/:studyId/toggle-bowtie', requireStudyEditor, async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   try {
-    const editorAllowed = isStudyEditor(req.user.role);
-    const actionOwnerAllowed = isActionOwner(req.user.role);
+    const effectiveRole = await resolveEffectiveRole(req);
+    const editorAllowed = isStudyEditor(effectiveRole);
+    const actionOwnerAllowed = isActionOwner(effectiveRole);
 
     if (!editorAllowed && !actionOwnerAllowed) {
       return res.status(403).json({
@@ -345,7 +346,8 @@ router.put('/:id', async (req, res) => {
       existing,
       updateFields,
       req.user,
-      typeof actionComment === 'string' ? actionComment.trim() : ''
+      typeof actionComment === 'string' ? actionComment.trim() : '',
+      effectiveRole
     );
 
     const updateOp = {};
@@ -382,7 +384,8 @@ router.put('/:id', async (req, res) => {
 // POST dedicated Action Tracking status & comment update (for Action Owners & Study Editors)
 router.post('/:id/action-update', async (req, res) => {
   try {
-    if (!isStudyEditor(req.user.role) && !isActionOwner(req.user.role)) {
+    const effectiveRole = await resolveEffectiveRole(req);
+    if (!isStudyEditor(effectiveRole) && !isActionOwner(effectiveRole)) {
       return res.status(403).json({
         message: 'Read-only access: You cannot update Action Tracking status.'
       });
@@ -399,7 +402,7 @@ router.post('/:id/action-update', async (req, res) => {
     if (remarks !== undefined) updateFields.remarks = remarks;
 
     const cleanComment = typeof comment === 'string' ? comment.trim() : '';
-    const historyEntries = buildActionHistoryEntries(existing, updateFields, req.user, cleanComment);
+    const historyEntries = buildActionHistoryEntries(existing, updateFields, req.user, cleanComment, effectiveRole);
 
     const updateOp = {};
     if (Object.keys(updateFields).length > 0) {

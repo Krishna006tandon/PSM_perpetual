@@ -28,9 +28,11 @@ const capaStorage = multer.diskStorage({
   }
 });
 
+const TEN_GB_BYTES = 10 * 1024 * 1024 * 1024;
+
 const capaPhotoUpload = multer({
   storage: capaStorage,
-  limits: { fileSize: 10 * 1024 * 1024 },
+  limits: { fileSize: TEN_GB_BYTES },
   fileFilter: (req, file, cb) => {
     if (file.mimetype && file.mimetype.startsWith('image/')) {
       return cb(null, true);
@@ -66,7 +68,7 @@ const createDocUploader = (folderName, filePrefix, errorMessage) => {
   });
   return multer({
     storage,
-    limits: { fileSize: 25 * 1024 * 1024 },
+    limits: { fileSize: TEN_GB_BYTES },
     fileFilter: (req, file, cb) => {
       const ext = path.extname(file.originalname || '').toLowerCase();
       const mimeOk =

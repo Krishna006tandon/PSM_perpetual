@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const mongoose = require('mongoose');
 const Study = require('../models/Study');
 const Node = require('../models/Node');
 const Deviation = require('../models/Deviation');
@@ -18,10 +19,31 @@ const parseJsonSafe = (val, fallback) => {
   if (val === undefined || val === null || val === '') return fallback;
   if (typeof val === 'object') return val;
   try {
-    return JSON.parse(String(val));
+    const parsed = JSON.parse(String(val));
+    if (parsed === null || typeof parsed !== 'object') return fallback;
+    if (Array.isArray(fallback) && !Array.isArray(parsed)) return fallback;
+    if (!Array.isArray(fallback) && Array.isArray(parsed)) return fallback;
+    return parsed;
   } catch (e) {
     return fallback;
   }
+};
+
+const toNum = (val, def = 0) => {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : def;
+};
+
+const toBool = (val) => val === true || val === 'true' || val === 'TRUE' || val === 1 || val === '1';
+
+const computeDeviationText = (doc) => {
+  const parts = [];
+  if (doc.guidewords && String(doc.guidewords).trim()) parts.push(String(doc.guidewords).trim());
+  if (doc.parameter && String(doc.parameter).trim()) parts.push(String(doc.parameter).trim());
+  if (doc.processFlowMaterial && String(doc.processFlowMaterial).trim()) parts.push(`of ${String(doc.processFlowMaterial).trim()}`);
+  if (doc.locationFrom && String(doc.locationFrom).trim()) parts.push(`from ${String(doc.locationFrom).trim()}`);
+  if (doc.locationTo && String(doc.locationTo).trim()) parts.push(`to ${String(doc.locationTo).trim()}`);
+  return parts.join(' ').trim();
 };
 
 const toPlainObject = (val) => {
@@ -89,29 +111,29 @@ async function importStudyBackupData(payload, user) {
 
   const newStudy = new Study({
     companyCode,
-    studyName: String(meta.studyName || 'Imported Study Backup').trim(),
+    studyName: String(meta.studyName || 'Imported Study Backup').trim() || 'Imported Study Backup',
     studyCoordinator: String(meta.studyCoordinator || 'Imported').trim() || 'Imported',
-    contactInfo: meta.contactInfo || '',
+    contactInfo: String(meta.contactInfo || ''),
     facility: String(meta.facility || 'Imported').trim() || 'Imported',
-    owner: meta.owner || '',
+    owner: String(meta.owner || ''),
     plantUnit: String(meta.plantUnit || 'Imported').trim() || 'Imported',
-    projectName: meta.projectName || '',
-    clientName: meta.clientName || '',
-    facilitator: meta.facilitator || '',
-    siteLocation: meta.siteLocation || '',
-    businessUnit: meta.businessUnit || '',
-    phaType: meta.phaType || 'HAZOP',
-    studyStatus: meta.studyStatus || 'Planned',
-    scope: meta.scope || '',
-    objective: meta.objective || '',
-    executiveSummary: meta.executiveSummary || '',
+    projectName: String(meta.projectName || ''),
+    clientName: String(meta.clientName || ''),
+    facilitator: String(meta.facilitator || ''),
+    siteLocation: String(meta.siteLocation || ''),
+    businessUnit: String(meta.businessUnit || ''),
+    phaType: String(meta.phaType || 'HAZOP'),
+    studyStatus: String(meta.studyStatus || 'Planned'),
+    scope: String(meta.scope || ''),
+    objective: String(meta.objective || ''),
+    executiveSummary: String(meta.executiveSummary || ''),
     assumptions: Array.isArray(parsedAssumptions) ? parsedAssumptions : [],
-    meetingDates: Array.isArray(parsedMeetingDates) ? parsedMeetingDates : [],
+    meetingDates: Array.isArray(parsedMeetingDates) ? parsedMeetingDates.map(String) : [],
     momData: parsedMomData,
     parkingChecklist: parkingRows.map((item, idx) => ({
-      quickNotes: item.quickNotes || '',
+      quickNotes: String(item.quickNotes || ''),
       customData: parseJsonSafe(item.customData, {}),
-      order: item.order !== undefined ? Number(item.order) : idx
+      order: toNum(item.order, idx)
     })),
     lastAccessed: new Date()
   });
@@ -137,109 +159,134 @@ async function importStudyBackupData(payload, user) {
     return map.get(key);
   };
 
-  // 1. Nodes
+  // 1. Nodes (batch insert with pre-allocated ObjectIds)
   const rawNodes = Array.isArray(payload?.nodes) ? payload.nodes : [];
-  for (let i = 0; i < rawNodes.length; i++) {
-    const n = rawNodes[i];
-    const created = await new Node({
+  const nodeDocs = rawNodes.map((n, i) => {
+    const _id = new mongoose.Types.ObjectId();
+    if (n.oldId) nodeMap.set(String(n.oldId), _id);
+    if (n.nodeNumber !== undefined && n.nodeNumber !== '') nodeMap.set(`num:${String(n.nodeNumber)}`, _id);
+    const parsedEquipments = parseJsonSafe(n.equipments, []);
+    return {
+      _id,
       companyCode,
       studyId,
-      description: n.description || '',
-      intention: n.intention || '',
-      boundary: n.boundary || '',
-      eqCount: n.eqCount || '',
-      equipments: Array.isArray(parseJsonSafe(n.equipments, [])) ? parseJsonSafe(n.equipments, []) : [],
-      order: n.order !== undefined && n.order !== '' ? Number(n.order) : i,
-      nodeNumber: n.nodeNumber !== undefined ? String(n.nodeNumber) : String(i + 1),
+      description: String(n.description || ''),
+      intention: String(n.intention || ''),
+      boundary: String(n.boundary || ''),
+      eqCount: String(n.eqCount || ''),
+      equipments: Array.isArray(parsedEquipments) ? parsedEquipments : [],
+      order: toNum(n.order, i),
+      nodeNumber: n.nodeNumber !== undefined && n.nodeNumber !== '' ? String(n.nodeNumber) : String(i + 1),
       customData: parseJsonSafe(n.customData, {})
-    }).save();
+    };
+  });
 
-    if (n.oldId) nodeMap.set(String(n.oldId), created._id);
-    if (n.nodeNumber) nodeMap.set(`num:${String(n.nodeNumber)}`, created._id);
-  }
-
-  let fallbackNodeId = nodeMap.values().next().value || null;
-  const ensureFallbackNode = async () => {
-    if (fallbackNodeId) return fallbackNodeId;
-    const n = await new Node({
+  if (nodeDocs.length === 0) {
+    const fallbackId = new mongoose.Types.ObjectId();
+    nodeDocs.push({
+      _id: fallbackId,
       companyCode,
       studyId,
       nodeNumber: '1',
       description: 'Imported Node 1',
       order: 0
-    }).save();
-    fallbackNodeId = n._id;
-    return fallbackNodeId;
-  };
+    });
+    nodeMap.set('num:1', fallbackId);
+  }
+  await Node.insertMany(nodeDocs);
+  const defaultNodeId = nodeDocs[0]._id;
 
-  // 2. Deviations
+  // 2. Deviations (batch insert)
   const rawDevs = Array.isArray(payload?.deviations) ? payload.deviations : [];
-  for (let i = 0; i < rawDevs.length; i++) {
-    const d = rawDevs[i];
-    const created = await new Deviation({
+  const devDocs = rawDevs.map((d, i) => {
+    const _id = new mongoose.Types.ObjectId();
+    if (d.oldId) devMap.set(String(d.oldId), _id);
+    const computedAuto = computeDeviationText(d);
+    const fallbackAuto = String(d.deviationAuto || '').trim();
+    return {
+      _id,
       companyCode,
       studyId,
-      guidewords: d.guidewords || '',
-      parameter: d.parameter || '',
-      processFlowMaterial: d.processFlowMaterial || '',
-      locationFrom: d.locationFrom || '',
-      locationTo: d.locationTo || '',
-      deviationAuto: d.deviationAuto || '',
-      order: d.order !== undefined && d.order !== '' ? Number(d.order) : i,
+      guidewords: String(d.guidewords || ''),
+      parameter: String(d.parameter || ''),
+      processFlowMaterial: String(d.processFlowMaterial || ''),
+      locationFrom: String(d.locationFrom || ''),
+      locationTo: String(d.locationTo || ''),
+      deviationAuto: computedAuto || (fallbackAuto === 'of from to' ? '' : fallbackAuto),
+      order: toNum(d.order, i),
       customData: parseJsonSafe(d.customData, {})
-    }).save();
-    if (d.oldId) devMap.set(String(d.oldId), created._id);
-  }
+    };
+  });
+  if (devDocs.length > 0) await Deviation.insertMany(devDocs);
 
-  // 3. Causes
+  // 3. Causes (batch insert)
   const rawCauses = Array.isArray(payload?.causes) ? payload.causes : [];
-  for (let i = 0; i < rawCauses.length; i++) {
-    const c = rawCauses[i];
-    const created = await new Cause({
+  const causeDocs = rawCauses.map((c, i) => {
+    const _id = new mongoose.Types.ObjectId();
+    if (c.oldId) causeMap.set(String(c.oldId), _id);
+    return {
+      _id,
       companyCode,
       studyId,
-      description: c.description || '',
-      categoryType: c.categoryType || '',
-      equipment: c.equipment || '',
-      instrument: c.instrument || '',
-      sourceReference: c.sourceReference || '',
-      comments: c.comments || '',
-      order: c.order !== undefined && c.order !== '' ? Number(c.order) : i,
+      description: String(c.description || ''),
+      categoryType: String(c.categoryType || ''),
+      equipment: String(c.equipment || ''),
+      instrument: String(c.instrument || ''),
+      sourceReference: String(c.sourceReference || ''),
+      comments: String(c.comments || ''),
+      order: toNum(c.order, i),
       customData: parseJsonSafe(c.customData, {})
-    }).save();
-    if (c.oldId) causeMap.set(String(c.oldId), created._id);
-  }
+    };
+  });
+  if (causeDocs.length > 0) await Cause.insertMany(causeDocs);
 
-  // 4. Scenarios
+  // 4. Scenarios (batch insert with pre-allocated ObjectIds)
   const rawScenarios = Array.isArray(payload?.scenarios) ? payload.scenarios : [];
-  for (let i = 0; i < rawScenarios.length; i++) {
-    const s = rawScenarios[i];
+  const scenarioDocs = rawScenarios.map((s, i) => {
+    const _id = new mongoose.Types.ObjectId();
+    if (s.oldId) scenarioMap.set(String(s.oldId), _id);
+
     let resolvedNodeId = s.oldNodeId ? nodeMap.get(String(s.oldNodeId)) : null;
-    if (!resolvedNodeId && s.nodeNumber) {
+    if (!resolvedNodeId && s.nodeNumber !== undefined && s.nodeNumber !== '') {
       resolvedNodeId = nodeMap.get(`num:${String(s.nodeNumber)}`);
     }
-    if (!resolvedNodeId) {
-      resolvedNodeId = await ensureFallbackNode();
-    }
+    if (!resolvedNodeId) resolvedNodeId = defaultNodeId;
 
     const resolvedDevId = s.oldDeviationId ? devMap.get(String(s.oldDeviationId)) : null;
     const resolvedCauseId = s.oldCauseId ? causeMap.get(String(s.oldCauseId)) : null;
 
-    const created = await new Scenario({
+    const rawHistory = parseJsonSafe(s.actionHistory, []);
+    const cleanHistory = Array.isArray(rawHistory)
+      ? rawHistory
+          .filter(h => h && typeof h === 'object' && h.field)
+          .map(h => ({
+            field: String(h.field),
+            oldValue: String(h.oldValue || ''),
+            newValue: String(h.newValue || ''),
+            comment: String(h.comment || ''),
+            updatedByName: String(h.updatedByName || ''),
+            updatedByEmail: String(h.updatedByEmail || ''),
+            updatedByRole: String(h.updatedByRole || ''),
+            updatedAt: h.updatedAt ? new Date(h.updatedAt) : new Date()
+          }))
+      : [];
+
+    return {
+      _id,
       companyCode,
       studyId,
       nodeId: resolvedNodeId,
       ...(resolvedDevId ? { deviationId: resolvedDevId } : {}),
       ...(resolvedCauseId ? { causeId: resolvedCauseId } : {}),
       consequenceGroupId: remapGroupId(consGroupMap, 'grp', s.consequenceGroupId),
-      consequenceCategory: s.consequenceCategory || '',
+      consequenceCategory: String(s.consequenceCategory || ''),
       safeguardGroupId: remapGroupId(safeGroupMap, 'sgrp', s.safeguardGroupId),
-      consequencesImmediate: s.consequencesImmediate || '',
-      consequencesUltimate: s.consequencesUltimate || '',
+      consequencesImmediate: String(s.consequencesImmediate || ''),
+      consequencesUltimate: String(s.consequencesUltimate || ''),
       inherentRiskS: String(s.inherentRiskS ?? ''),
       inherentRiskL: String(s.inherentRiskL ?? ''),
       inherentRiskRR: String(s.inherentRiskRR ?? ''),
-      presentProtection: s.presentProtection || '',
+      presentProtection: String(s.presentProtection || ''),
       safeguardType: ['P', 'M', ''].includes(s.safeguardType) ? s.safeguardType : '',
       mitigatedRiskS: String(s.mitigatedRiskS ?? ''),
       mitigatedRiskL: String(s.mitigatedRiskL ?? ''),
@@ -247,206 +294,211 @@ async function importStudyBackupData(payload, user) {
       residualRiskS: String(s.residualRiskS ?? ''),
       residualRiskL: String(s.residualRiskL ?? ''),
       residualRiskRR: String(s.residualRiskRR ?? ''),
-      additionalProtection: s.additionalProtection || '',
+      additionalProtection: String(s.additionalProtection || ''),
       additionalProtectionType: ['P', 'M', ''].includes(s.additionalProtectionType) ? s.additionalProtectionType : '',
-      recommendationNo: s.recommendationNo || '',
-      recommendationAgainst: s.recommendationAgainst || '',
+      recommendationNo: String(s.recommendationNo || ''),
+      recommendationAgainst: String(s.recommendationAgainst || ''),
       recommendationGroupId: remapGroupId(recGroupMap, 'rgrp', s.recommendationGroupId),
-      remarks: s.remarks || '',
-      remarksColor: s.remarksColor || '',
-      status: s.status || '',
-      isLopa: s.isLopa === true || s.isLopa === 'true' || s.isLopa === 'TRUE',
-      isBowtie: s.isBowtie === true || s.isBowtie === 'true' || s.isBowtie === 'TRUE',
+      remarks: String(s.remarks || ''),
+      remarksColor: String(s.remarksColor || ''),
+      status: String(s.status || ''),
+      isLopa: toBool(s.isLopa),
+      isBowtie: toBool(s.isBowtie),
       safeguardData: parseJsonSafe(s.safeguardData, {}),
       recommendationData: parseJsonSafe(s.recommendationData, {}),
       riskData: parseJsonSafe(s.riskData, {}),
       checklistData: parseJsonSafe(s.checklistData, {}),
       actionTrackingData: parseJsonSafe(s.actionTrackingData, {}),
-      actionHistory: Array.isArray(parseJsonSafe(s.actionHistory, [])) ? parseJsonSafe(s.actionHistory, []) : [],
+      actionHistory: cleanHistory,
       lopaData: parseJsonSafe(s.lopaData, {}),
-      order: s.order !== undefined && s.order !== '' ? Number(s.order) : i
-    }).save();
+      order: toNum(s.order, i)
+    };
+  });
+  if (scenarioDocs.length > 0) await Scenario.insertMany(scenarioDocs);
 
-    if (s.oldId) scenarioMap.set(String(s.oldId), created._id);
-  }
-
-  // 5. Team Members (roster metadata only)
+  // 5. Team Members, Sessions, Revisions, Risk Criteria, Column Settings (parallelizable)
   const rawTeam = Array.isArray(payload?.teamMembers) ? payload.teamMembers : [];
-  if (rawTeam.length > 0) {
-    const teamDocs = rawTeam
-      .filter(m => m.fullName && m.email)
-      .map(m => ({
-        companyCode,
-        studyId,
-        fullName: String(m.fullName).trim(),
-        email: String(m.email).trim().toLowerCase(),
-        phone: m.phone || '',
-        company: m.company || '',
-        role: m.role || 'Observer',
-        discipline: m.discipline || 'Process Safety',
-        attendanceDates: parseJsonSafe(m.attendanceDates, {})
-      }));
-    if (teamDocs.length > 0) await TeamMember.insertMany(teamDocs);
-  }
-
-  // 6. Sessions
-  const rawSessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
-  if (rawSessions.length > 0) {
-    const sessionDocs = rawSessions
-      .filter(s => s.date)
-      .map(s => ({
-        companyCode,
-        studyId,
-        date: String(s.date),
-        duration: s.duration || '',
-        description: s.description || '',
-        placesUsed: s.placesUsed || '',
-        comment: s.comment || ''
-      }));
-    if (sessionDocs.length > 0) await Session.insertMany(sessionDocs);
-  }
-
-  // 7. Revisions
-  const rawRevisions = Array.isArray(payload?.revisions) ? payload.revisions : [];
-  if (rawRevisions.length > 0) {
-    const revDocs = rawRevisions
-      .filter(r => r.revision !== undefined && r.revision !== '')
-      .map(r => ({
-        companyCode,
-        studyId,
-        revision: String(r.revision),
-        startDate: r.startDate || '',
-        endDate: r.endDate || '',
-        changesMade: r.changesMade || '',
-        changedBy: r.changedBy || '',
-        reviewBy: r.reviewBy || '',
-        approvedBy: r.approvedBy || '',
-        comments: r.comments || ''
-      }));
-    if (revDocs.length > 0) await StudyRevision.insertMany(revDocs);
-  }
-
-  // 8. Risk Criteria
-  if (payload?.riskCriteria) {
-    const rc = payload.riskCriteria;
-    await new RiskCriteria({
+  const teamDocs = rawTeam
+    .filter(m => m && m.fullName && m.email)
+    .map(m => ({
       companyCode,
       studyId,
-      consequenceCategories: parseJsonSafe(rc.consequenceCategories, []),
-      severityLevels: parseJsonSafe(rc.severityLevels, []),
-      likelihoodLevels: parseJsonSafe(rc.likelihoodLevels, []),
-      matrixCells: parseJsonSafe(rc.matrixCells, []),
-      riskCategories: parseJsonSafe(rc.riskCategories, [])
-    }).save();
-  }
+      fullName: String(m.fullName).trim(),
+      email: String(m.email).trim().toLowerCase(),
+      phone: String(m.phone || ''),
+      company: String(m.company || ''),
+      role: String(m.role || 'Observer'),
+      discipline: String(m.discipline || 'Process Safety'),
+      attendanceDates: parseJsonSafe(m.attendanceDates, {})
+    }));
 
-  // 9. Column Settings
-  const rawColSettings = Array.isArray(payload?.columnSettings) ? payload.columnSettings : [];
-  for (const cs of rawColSettings) {
-    if (!cs.registryType) continue;
-    await ColumnSetting.findOneAndUpdate(
-      { studyId, registryType: cs.registryType },
-      {
-        $set: {
-          studyId,
-          registryType: cs.registryType,
-          columns: parseJsonSafe(cs.columns, [])
-        }
-      },
-      { upsert: true, new: true }
+  const rawSessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
+  const sessionDocs = rawSessions
+    .filter(s => s && s.date)
+    .map(s => ({
+      companyCode,
+      studyId,
+      date: String(s.date),
+      duration: String(s.duration || ''),
+      description: String(s.description || ''),
+      placesUsed: String(s.placesUsed || ''),
+      comment: String(s.comment || '')
+    }));
+
+  const rawRevisions = Array.isArray(payload?.revisions) ? payload.revisions : [];
+  const revDocs = rawRevisions
+    .filter(r => r && r.revision !== undefined && r.revision !== '')
+    .map(r => ({
+      companyCode,
+      studyId,
+      revision: String(r.revision),
+      startDate: String(r.startDate || ''),
+      endDate: String(r.endDate || ''),
+      changesMade: String(r.changesMade || ''),
+      changedBy: String(r.changedBy || ''),
+      reviewBy: String(r.reviewBy || ''),
+      approvedBy: String(r.approvedBy || ''),
+      comments: String(r.comments || '')
+    }));
+
+  const parallelSaves = [];
+  if (teamDocs.length > 0) parallelSaves.push(TeamMember.insertMany(teamDocs));
+  if (sessionDocs.length > 0) parallelSaves.push(Session.insertMany(sessionDocs));
+  if (revDocs.length > 0) parallelSaves.push(StudyRevision.insertMany(revDocs));
+
+  if (payload?.riskCriteria && typeof payload.riskCriteria === 'object') {
+    const rc = payload.riskCriteria;
+    parallelSaves.push(
+      RiskCriteria.findOneAndUpdate(
+        { studyId },
+        {
+          $set: {
+            companyCode,
+            studyId,
+            consequenceCategories: parseJsonSafe(rc.consequenceCategories, []),
+            severityLevels: parseJsonSafe(rc.severityLevels, []),
+            likelihoodLevels: parseJsonSafe(rc.likelihoodLevels, []),
+            matrixCells: parseJsonSafe(rc.matrixCells, []),
+            riskCategories: parseJsonSafe(rc.riskCategories, [])
+          }
+        },
+        { upsert: true, new: true }
+      )
     );
   }
 
-  // 10. BowTies + Barriers
+  const rawColSettings = Array.isArray(payload?.columnSettings) ? payload.columnSettings : [];
+  for (const cs of rawColSettings) {
+    if (!cs || !cs.registryType) continue;
+    const cols = parseJsonSafe(cs.columns, []);
+    parallelSaves.push(
+      ColumnSetting.findOneAndUpdate(
+        { studyId, registryType: String(cs.registryType) },
+        {
+          $set: {
+            studyId,
+            registryType: String(cs.registryType),
+            columns: Array.isArray(cols) ? cols : []
+          }
+        },
+        { upsert: true, new: true }
+      )
+    );
+  }
+
+  // 6. BowTies + Barriers (pre-allocated ObjectIds so mergedFromIds remap in 1 pass!)
   const rawBowties = Array.isArray(payload?.bowties) ? payload.bowties : [];
   const rawBowtieBarriers = Array.isArray(payload?.bowtieBarriers) ? payload.bowtieBarriers : [];
+
+  rawBowties.forEach(bt => {
+    if (bt && bt.oldId) {
+      bowtieIdMap.set(String(bt.oldId), new mongoose.Types.ObjectId());
+    }
+  });
+
   const barriersByOldBowtie = new Map();
   for (const b of rawBowtieBarriers) {
+    if (!b) continue;
     const key = String(b.oldBowtieId || '');
     if (!barriersByOldBowtie.has(key)) barriersByOldBowtie.set(key, []);
+    const pbArr = parseJsonSafe(b.pb, []);
+    const tagArr = parseJsonSafe(b.pb_tag_no, []);
+    const ownerArr = parseJsonSafe(b.barrier_owner, []);
     barriersByOldBowtie.get(key).push({
-      event_name: b.event_name || '',
+      event_name: String(b.event_name || ''),
       barrier_type: b.barrier_type === 'consequence' ? 'consequence' : 'cause',
-      threat_or_consequence_name: b.threat_or_consequence_name || '',
-      pb: Array.isArray(parseJsonSafe(b.pb, [])) ? parseJsonSafe(b.pb, []) : [],
-      pb_tag_no: Array.isArray(parseJsonSafe(b.pb_tag_no, [])) ? parseJsonSafe(b.pb_tag_no, []) : [],
-      barrier_owner: Array.isArray(parseJsonSafe(b.barrier_owner, [])) ? parseJsonSafe(b.barrier_owner, []) : [],
-      escalation_factor: b.escalation_factor || '',
-      escalation_control: b.escalation_control || '',
-      escalation_control_owner: b.escalation_control_owner || '',
-      available_new: b.available_new || 'Available',
-      type: b.type || 'Engg',
-      c: Number(b.c) || 0,
-      p: Number(b.p) || 0,
-      r: Number(b.r) || 0,
-      recommendation: b.recommendation || '',
-      c_rec: Number(b.c_rec) || 0,
-      p_rec: Number(b.p_rec) || 0,
-      r_rec: Number(b.r_rec) || 0,
-      action_by: b.action_by || '',
-      target_completion: b.target_completion || '',
-      remark: b.remark || '',
-      status: b.status || 'Open',
+      threat_or_consequence_name: String(b.threat_or_consequence_name || ''),
+      pb: Array.isArray(pbArr) ? pbArr.map(String) : [],
+      pb_tag_no: Array.isArray(tagArr) ? tagArr.map(String) : [],
+      barrier_owner: Array.isArray(ownerArr) ? ownerArr.map(String) : [],
+      escalation_factor: String(b.escalation_factor || ''),
+      escalation_control: String(b.escalation_control || ''),
+      escalation_control_owner: String(b.escalation_control_owner || ''),
+      available_new: String(b.available_new || 'Available'),
+      type: String(b.type || 'Engg'),
+      c: toNum(b.c, 0),
+      p: toNum(b.p, 0),
+      r: toNum(b.r, 0),
+      recommendation: String(b.recommendation || ''),
+      c_rec: toNum(b.c_rec, 0),
+      p_rec: toNum(b.p_rec, 0),
+      r_rec: toNum(b.r_rec, 0),
+      action_by: String(b.action_by || ''),
+      target_completion: String(b.target_completion || ''),
+      remark: String(b.remark || ''),
+      status: String(b.status || 'Open'),
       phaScenarioId: b.oldPhaScenarioId ? scenarioMap.get(String(b.oldPhaScenarioId)) || null : null,
-      phaSafeguardKey: b.phaSafeguardKey || ''
+      phaSafeguardKey: String(b.phaSafeguardKey || '')
     });
   }
 
-  for (const bt of rawBowties) {
+  const bowtieDocs = rawBowties.map(bt => {
     const oldBtId = String(bt.oldId || '');
+    const _id = (oldBtId && bowtieIdMap.get(oldBtId)) || new mongoose.Types.ObjectId();
     const barriers = barriersByOldBowtie.get(oldBtId) || parseJsonSafe(bt.barriers, []);
     const remappedGroupIds = (parseJsonSafe(bt.consequenceGroupIds, []) || [])
       .map(gid => remapGroupId(consGroupMap, 'grp', gid))
       .filter(Boolean);
+    const oldMergedFrom = parseJsonSafe(bt.mergedFromIds, []);
+    const remappedMergedIds = Array.isArray(oldMergedFrom)
+      ? oldMergedFrom.map(id => bowtieIdMap.get(String(id))).filter(Boolean)
+      : [];
 
-    const createdBt = await new BowTie({
+    return {
+      _id,
       studyId,
       scenarioId: bt.oldScenarioId ? scenarioMap.get(String(bt.oldScenarioId)) || null : null,
       consequenceGroupId: remapGroupId(consGroupMap, 'grp', bt.consequenceGroupId),
       consequenceGroupIds: remappedGroupIds,
-      isFromPha: bt.isFromPha === true || bt.isFromPha === 'true' || bt.isFromPha === 'TRUE',
-      isMerged: bt.isMerged === true || bt.isMerged === 'true' || bt.isMerged === 'TRUE',
-      defaultThreatName: bt.defaultThreatName || '',
-      defaultConsequenceName: bt.defaultConsequenceName || '',
-      unclassifiedSafeguardCount: Number(bt.unclassifiedSafeguardCount) || 0,
+      isFromPha: toBool(bt.isFromPha),
+      isMerged: toBool(bt.isMerged),
+      mergedFromIds: remappedMergedIds,
+      defaultThreatName: String(bt.defaultThreatName || ''),
+      defaultConsequenceName: String(bt.defaultConsequenceName || ''),
+      unclassifiedSafeguardCount: toNum(bt.unclassifiedSafeguardCount, 0),
       nodeId: bt.oldNodeId ? nodeMap.get(String(bt.oldNodeId)) || null : null,
       deviationId: bt.oldDeviationId ? devMap.get(String(bt.oldDeviationId)) || null : null,
-      eventName: bt.eventName || 'Top Event',
-      section: bt.section || '',
-      hazardDescription: bt.hazardDescription || '',
-      riskRating: Number(bt.riskRating) || 0,
+      eventName: String(bt.eventName || 'Top Event').trim() || 'Top Event',
+      section: String(bt.section || ''),
+      hazardDescription: String(bt.hazardDescription || ''),
+      riskRating: toNum(bt.riskRating, 0),
       barriers: Array.isArray(barriers) ? barriers : []
-    }).save();
+    };
+  });
 
-    if (oldBtId) bowtieIdMap.set(oldBtId, createdBt._id);
-  }
+  if (bowtieDocs.length > 0) parallelSaves.push(BowTie.insertMany(bowtieDocs));
 
-  // Second pass to remap mergedFromIds on imported merged BowTies
-  for (const bt of rawBowties) {
-    const oldBtId = String(bt.oldId || '');
-    const oldMergedFrom = parseJsonSafe(bt.mergedFromIds, []);
-    if (oldBtId && Array.isArray(oldMergedFrom) && oldMergedFrom.length > 0 && bowtieIdMap.has(oldBtId)) {
-      const remappedMergedIds = oldMergedFrom
-        .map(id => bowtieIdMap.get(String(id)))
-        .filter(Boolean);
-      if (remappedMergedIds.length > 0) {
-        await BowTie.updateOne(
-          { _id: bowtieIdMap.get(oldBtId) },
-          { $set: { mergedFromIds: remappedMergedIds } }
-        );
-      }
-    }
-  }
+  await Promise.all(parallelSaves);
 
   return {
     study: savedStudy,
     counts: {
-      nodes: nodeMap.size,
-      deviations: devMap.size,
-      causes: causeMap.size,
-      scenarios: scenarioMap.size,
-      bowties: bowtieIdMap.size,
-      teamMembers: rawTeam.length
+      nodes: nodeDocs.length,
+      deviations: devDocs.length,
+      causes: causeDocs.length,
+      scenarios: scenarioDocs.length,
+      bowties: bowtieDocs.length,
+      teamMembers: teamDocs.length
     }
   };
 }

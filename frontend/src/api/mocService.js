@@ -3,8 +3,13 @@ import { getApiUrl } from '../utils/apiConfig';
 
 const API_BASE_URL = `${getApiUrl()}/api`;
 
+const TEN_GB_BYTES = 10 * 1024 * 1024 * 1024;
+
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
+  maxContentLength: TEN_GB_BYTES,
+  maxBodyLength: TEN_GB_BYTES,
+  timeout: 0,
   headers: {
     'Content-Type': 'application/json',
   },

@@ -3,7 +3,7 @@ import './StudyOverview.css';
 import StudyLayout from '../components/StudyLayout';
 import { sortNodes, sortStudyScenarios } from '../utils/recommendationUtils';
 
-const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate }) => {
+const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, onUpdate }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [formData, setFormData] = useState({});
   const [isSaving, setIsSaving] = useState(false);
@@ -118,6 +118,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
   };
 
   const handleSave = async () => {
+    if (!canEdit) return;
     setIsSaving(true);
     try {
       const token = localStorage.getItem('token');
@@ -538,17 +539,19 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
             <button className="theme-toggle" onClick={toggleTheme} style={{ padding: '10px 20px', borderRadius: '20px', fontSize: '11px', fontWeight: '800', cursor: 'pointer', backgroundColor: 'var(--bg-paper)', color: 'var(--text-primary)', border: '1px solid var(--divider)' }}>
               {theme === 'dark' ? '☀️ Light' : '🌙 Dark'}
             </button>
-            <button 
-              className="btn-export save" 
-              onClick={handleSave} 
-              disabled={isSaving}
-              style={{
-                backgroundColor: isSaving ? '#94a3b8' : '#0ea5e9',
-                cursor: isSaving ? 'wait' : 'pointer'
-              }}
-            >
-              {isSaving ? 'SAVING...' : 'SAVE CHANGES'}
-            </button>
+            {canEdit && (
+              <button 
+                className="btn-export save" 
+                onClick={handleSave} 
+                disabled={isSaving}
+                style={{
+                  backgroundColor: isSaving ? '#94a3b8' : '#0ea5e9',
+                  cursor: isSaving ? 'wait' : 'pointer'
+                }}
+              >
+                {isSaving ? 'SAVING...' : 'SAVE CHANGES'}
+              </button>
+            )}
             <button className="btn-export csv" onClick={handleExportCSV}>EXPORT CSV</button>
             <button className="btn-export json" onClick={handleFullExport}>FULL EXPORT</button>
           </div>
@@ -565,6 +568,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
               className="detail-value-input" 
               value={formData.studyName} 
               onChange={handleInputChange} 
+              disabled={!canEdit}
               placeholder="Study Name"
             />
           </div>
@@ -576,6 +580,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
               className="detail-value-input" 
               value={formData.projectName} 
               onChange={handleInputChange} 
+              disabled={!canEdit}
               placeholder="Project Name"
             />
           </div>
@@ -587,6 +592,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
               className="detail-value-input" 
               value={formData.clientName} 
               onChange={handleInputChange} 
+              disabled={!canEdit}
               placeholder="Client Name"
             />
           </div>
@@ -598,6 +604,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
               className="detail-value-input" 
               value={formData.facilitator} 
               onChange={handleInputChange} 
+              disabled={!canEdit}
               placeholder="Facilitator"
             />
           </div>
@@ -609,6 +616,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
               className="detail-value-input" 
               value={formData.siteLocation} 
               onChange={handleInputChange} 
+              disabled={!canEdit}
               placeholder="Site / Location"
             />
           </div>
@@ -620,6 +628,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
               className="detail-value-input" 
               value={formData.plantUnit} 
               onChange={handleInputChange} 
+              disabled={!canEdit}
               placeholder="Plant / Unit"
             />
           </div>
@@ -631,6 +640,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, onUpdate
               className="detail-value-input" 
               value={formData.businessUnit} 
               onChange={handleInputChange} 
+              disabled={!canEdit}
               placeholder="Business Unit"
             />
           </div>

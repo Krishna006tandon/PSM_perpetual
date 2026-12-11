@@ -368,7 +368,7 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit, isAdmin }) => {
       }
     } catch (error) {
       console.error('Import error:', error);
-      alert('Failed to import study from file.');
+      alert(error?.message || 'Failed to import study from file.');
     } finally {
       setIsImporting(false);
       e.target.value = '';

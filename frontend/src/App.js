@@ -134,11 +134,18 @@ function App() {
 
   // The RBAC lock: Only Admins, Scribes, and Project Managers can edit study data;
   // Action Owner / External Consultant can view all tabs read-only and update Action Tracking status & comments.
+  // Study-level role (activeStudy.myRole) overrides global non-admin role so per-study assignments work accurately.
   const userRole = currentUser?.role?.trim().toLowerCase() || '';
+  const isOrgAdmin = ['admin', 'superadmin', 'owner'].includes(userRole);
+  const effectiveStudyRole = isOrgAdmin
+    ? userRole
+    : (activeStudy?.myRole || userRole).trim().toLowerCase();
+
   const canEditGlobal = ['admin', 'superadmin', 'owner', 'scribe', 'project manager'].includes(userRole);
-  const canEditPHA = canEditGlobal;
-  const isAdminUser = ['admin', 'superadmin', 'owner'].includes(userRole);
-  const isActionOwner = ['action owner', 'external consultant'].includes(userRole);
+  const canEditStudy = ['admin', 'superadmin', 'owner', 'scribe', 'project manager'].includes(effectiveStudyRole);
+  const canEditPHA = canEditStudy;
+  const isAdminUser = isOrgAdmin;
+  const isActionOwner = ['action owner', 'external consultant'].includes(effectiveStudyRole);
 
 
   useEffect(() => {
@@ -149,10 +156,25 @@ function App() {
     setTheme(prev => prev === 'dark' ? 'light' : 'dark');
   };
 
-  const handleStudyOpened = (study) => {
+  const handleStudyOpened = async (study) => {
     setActiveStudy(study);
     setStudyTab('overview');
     setCurrentView('study');
+
+    if (study?._id) {
+      try {
+        const token = localStorage.getItem('token');
+        const res = await fetch(`${API_URL}/api/studies/${study._id}`, {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (res.ok) {
+          const freshStudy = await res.json();
+          setActiveStudy(freshStudy);
+        }
+      } catch (err) {
+        console.error('Failed to refresh study role:', err);
+      }
+    }
   };
 
   const handlePhaClick = () => {
@@ -208,7 +230,7 @@ function App() {
         return (
           <StudyOverview 
             study={activeStudy} 
-            canEdit={canEditGlobal} 
+            canEdit={canEditStudy} 
             onBack={() => handleStudyNav('pha')}
             onNavigate={handleStudyNav}
             theme={theme}
@@ -222,7 +244,7 @@ function App() {
         return (
           <TeamMembers 
             study={activeStudy} 
-            canEdit={canEditGlobal} 
+            canEdit={canEditStudy} 
             onBack={() => handleStudyNav('pha')}
             onNavigate={handleStudyNav}
             theme={theme}
@@ -236,7 +258,7 @@ function App() {
         return (
           <MomWorksheet 
             study={activeStudy} 
-            canEdit={canEditGlobal} 
+            canEdit={canEditStudy} 
             onBack={() => handleStudyNav('pha')}
             onNavigate={handleStudyNav}
             theme={theme}
@@ -250,7 +272,7 @@ function App() {
         return (
           <StudyDocuments 
             study={activeStudy} 
-            canEdit={canEditGlobal} 
+            canEdit={canEditStudy} 
             onBack={() => handleStudyNav('pha')}
             onNavigate={handleStudyNav}
             theme={theme}
@@ -289,7 +311,7 @@ function App() {
         return (
           <EquipmentRegistry 
             study={activeStudy} 
-            canEdit={canEditGlobal} 
+            canEdit={canEditStudy} 
             onBack={() => handleStudyNav('pha')}
             onNavigate={handleStudyNav}
             theme={theme}
@@ -388,7 +410,7 @@ function App() {
         return (
           <LOPAWorksheet 
             study={activeStudy} 
-            canEdit={canEditGlobal} 
+            canEdit={canEditStudy} 
             onBack={() => handleStudyNav('pha')}
             onNavigate={handleStudyNav}
             theme={theme}
@@ -444,7 +466,7 @@ function App() {
         return (
           <ChecklistRegistry 
             study={activeStudy} 
-            canEdit={canEditGlobal} 
+            canEdit={canEditStudy} 
             onBack={() => handleStudyNav('pha')}
             onNavigate={handleStudyNav}
             theme={theme}
@@ -458,8 +480,8 @@ function App() {
         return (
           <ActionTrackingRegistry 
             study={activeStudy} 
-            canEdit={canEditGlobal}
-            canUpdateActionStatus={canEditGlobal || isActionOwner}
+            canEdit={canEditStudy}
+            canUpdateActionStatus={canEditStudy || isActionOwner}
             isActionOwner={isActionOwner}
             currentUser={currentUser}
             onBack={() => handleStudyNav('pha')}

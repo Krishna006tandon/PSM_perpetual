@@ -163,12 +163,26 @@ router.post('/:studyId', async (req, res) => {
       });
       await user.save();
       isNewUser = true;
-    } else if (resetPassword && user.role !== 'SuperAdmin') {
-      tempPassword = generateTempPassword();
-      const salt = await bcrypt.genSalt(10);
-      user.password = await bcrypt.hash(tempPassword, salt);
-      await user.save();
-      passwordWasReset = true;
+    } else {
+      const existingRoleLower = String(user.role || '').trim().toLowerCase();
+      if (!['admin', 'superadmin', 'owner'].includes(existingRoleLower)) {
+        const otherMemberships = await TeamMember.countDocuments({
+          email: { $regex: new RegExp(`^${escapeRegex(cleanEmail)}$`, 'i') },
+          studyId: { $ne: req.params.studyId }
+        });
+        if (otherMemberships === 0 && role) {
+          user.role = role;
+          await user.save();
+        }
+      }
+
+      if (resetPassword && user.role !== 'SuperAdmin') {
+        tempPassword = generateTempPassword();
+        const salt = await bcrypt.genSalt(10);
+        user.password = await bcrypt.hash(tempPassword, salt);
+        await user.save();
+        passwordWasReset = true;
+      }
     }
 
     const newMember = new TeamMember({

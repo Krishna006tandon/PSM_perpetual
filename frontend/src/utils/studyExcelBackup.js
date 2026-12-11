@@ -354,3 +354,201 @@ export function parseStudyBackupWorkbook(workbook) {
     bowtieBarriers
   };
 }
+
+const chunkByByteSize = (items, maxBytes = 50000) => {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const chunks = [];
+  let current = [];
+  let currentBytes = 2; // '[]'
+
+  for (const item of items) {
+    const itemSize = JSON.stringify(item).length + 1;
+    if (current.length > 0 && currentBytes + itemSize > maxBytes) {
+      chunks.push(current);
+      current = [item];
+      currentBytes = 2 + itemSize;
+    } else {
+      current.push(item);
+      currentBytes += itemSize;
+    }
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+};
+
+const pickMapSubset = (fullMap, keys) => {
+  const out = {};
+  for (const k of keys) {
+    if (k !== undefined && k !== null && k !== '') {
+      const sk = String(k);
+      if (fullMap[sk] !== undefined) out[sk] = fullMap[sk];
+    }
+  }
+  return out;
+};
+
+export async function importStudyBackupChunked(backupPayload, token) {
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`
+  };
+
+  // 1. Init Study + Parking Checklist (and pre-allocate BowTie IDs)
+  const bowtieOldIds = (backupPayload.bowties || []).map(b => b.oldId).filter(Boolean);
+  const initRes = await fetch(`${API_BASE}/api/studies/import-backup/init`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      studyMeta: backupPayload.studyMeta || {},
+      parkingChecklist: backupPayload.parkingChecklist || [],
+      bowtieOldIds
+    })
+  });
+  const initData = await initRes.json().catch(() => ({}));
+  if (!initRes.ok || !initData.study?._id) {
+    throw new Error(initData.message || `Failed to initialize study import (HTTP ${initRes.status})`);
+  }
+
+  const studyId = initData.study._id;
+  const bowtieIdMap = initData.bowtieIdMap || {};
+  const nodeMap = {};
+  const devMap = {};
+  const causeMap = {};
+  const scenarioMap = {};
+  let defaultNodeId = null;
+
+  const sendChunk = async (bodyObj) => {
+    const res = await fetch(`${API_BASE}/api/studies/import-backup/${studyId}/chunk`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyObj)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.message || `Import chunk failed (HTTP ${res.status})`);
+    }
+    return data;
+  };
+
+  try {
+    // 2. Nodes
+    for (const chunk of chunkByByteSize(backupPayload.nodes || [])) {
+      const res = await sendChunk({ type: 'nodes', items: chunk });
+      if (!defaultNodeId && res.firstId) defaultNodeId = res.firstId;
+      (res.idPairs || []).forEach(([k, v]) => {
+        nodeMap[k] = v;
+      });
+    }
+
+    // 3. Deviations
+    for (const chunk of chunkByByteSize(backupPayload.deviations || [])) {
+      const res = await sendChunk({ type: 'deviations', items: chunk });
+      (res.idPairs || []).forEach(([k, v]) => {
+        devMap[k] = v;
+      });
+    }
+
+    // 4. Causes
+    for (const chunk of chunkByByteSize(backupPayload.causes || [])) {
+      const res = await sendChunk({ type: 'causes', items: chunk });
+      (res.idPairs || []).forEach(([k, v]) => {
+        causeMap[k] = v;
+      });
+    }
+
+    // 5. Scenarios
+    let scenarioCount = 0;
+    for (const chunk of chunkByByteSize(backupPayload.scenarios || [], 45000)) {
+      const nodeKeys = new Set();
+      const devKeys = [];
+      const causeKeys = [];
+      chunk.forEach(s => {
+        if (s.oldNodeId) nodeKeys.add(String(s.oldNodeId));
+        if (s.nodeNumber !== undefined && s.nodeNumber !== '') nodeKeys.add(`num:${String(s.nodeNumber)}`);
+        if (s.oldDeviationId) devKeys.push(String(s.oldDeviationId));
+        if (s.oldCauseId) causeKeys.push(String(s.oldCauseId));
+      });
+
+      const res = await sendChunk({
+        type: 'scenarios',
+        items: chunk,
+        defaultNodeId,
+        nodeMap: pickMapSubset(nodeMap, Array.from(nodeKeys)),
+        devMap: pickMapSubset(devMap, devKeys),
+        causeMap: pickMapSubset(causeMap, causeKeys)
+      });
+      scenarioCount += res.inserted || chunk.length;
+      (res.idPairs || []).forEach(([k, v]) => {
+        scenarioMap[k] = v;
+      });
+    }
+
+    // 6. Team Members, Sessions, Revisions, Risk Criteria, Column Settings
+    for (const chunk of chunkByByteSize(backupPayload.teamMembers || [])) {
+      await sendChunk({ type: 'teamMembers', items: chunk });
+    }
+    for (const chunk of chunkByByteSize(backupPayload.sessions || [])) {
+      await sendChunk({ type: 'sessions', items: chunk });
+    }
+    for (const chunk of chunkByByteSize(backupPayload.revisions || [])) {
+      await sendChunk({ type: 'revisions', items: chunk });
+    }
+    if (backupPayload.riskCriteria) {
+      await sendChunk({ type: 'riskCriteria', riskCriteria: backupPayload.riskCriteria });
+    }
+    for (const chunk of chunkByByteSize(backupPayload.columnSettings || [])) {
+      await sendChunk({ type: 'columnSettings', items: chunk });
+    }
+
+    // 7. BowTies + Barriers (send each BowTie with its barriers in <= 50KB chunks)
+    const barriersByBt = new Map();
+    (backupPayload.bowtieBarriers || []).forEach(b => {
+      const k = String(b.oldBowtieId || '');
+      if (!barriersByBt.has(k)) barriersByBt.set(k, []);
+      barriersByBt.get(k).push(b);
+    });
+
+    const btList = backupPayload.bowties || [];
+    for (let i = 0; i < btList.length; i++) {
+      const bt = btList[i];
+      const btBarriers = barriersByBt.get(String(bt.oldId || '')) || [];
+      const scKeys = btBarriers.map(b => b.oldPhaScenarioId).filter(Boolean);
+      if (bt.oldScenarioId) scKeys.push(String(bt.oldScenarioId));
+      const mergedKeys = [];
+      try {
+        const parsedMerged = typeof bt.mergedFromIds === 'string' ? JSON.parse(bt.mergedFromIds) : (bt.mergedFromIds || []);
+        if (Array.isArray(parsedMerged)) mergedKeys.push(...parsedMerged.map(String));
+      } catch (e) {}
+      if (bt.oldId) mergedKeys.push(String(bt.oldId));
+
+      await sendChunk({
+        type: 'bowties',
+        items: [bt],
+        barriers: btBarriers,
+        nodeMap: pickMapSubset(nodeMap, [bt.oldNodeId]),
+        devMap: pickMapSubset(devMap, [bt.oldDeviationId]),
+        scenarioMap: pickMapSubset(scenarioMap, scKeys),
+        bowtieIdMap: pickMapSubset(bowtieIdMap, mergedKeys)
+      });
+    }
+
+    return {
+      study: initData.study,
+      counts: {
+        nodes: (backupPayload.nodes || []).length,
+        deviations: (backupPayload.deviations || []).length,
+        causes: (backupPayload.causes || []).length,
+        scenarios: scenarioCount,
+        bowties: btList.length,
+        teamMembers: (backupPayload.teamMembers || []).length
+      }
+    };
+  } catch (err) {
+    // Roll back partial study if chunked import fails midway
+    await fetch(`${API_BASE}/api/studies/${studyId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    }).catch(() => {});
+    throw err;
+  }
+}

@@ -7,6 +7,8 @@ const { requireStudyEditor, requireAdmin, isAdminRole } = require('../middleware
 const {
   exportStudyBackupData,
   importStudyBackupData,
+  initChunkedStudyImport,
+  importBackupChunk,
   deleteStudyCascade
 } = require('../services/studyBackupService');
 
@@ -151,6 +153,28 @@ router.post('/', async (req, res) => {
     res.status(201).json(savedStudy);
   } catch (err) {
     res.status(400).json({ message: err.message });
+  }
+});
+
+// POST initialize chunked study backup import (stays small to pass any proxy buffer limit)
+router.post('/import-backup/init', requireAdmin, async (req, res) => {
+  try {
+    const result = await initChunkedStudyImport(req.body, req.user);
+    res.status(201).json(result);
+  } catch (err) {
+    console.error('Error initializing chunked study import:', err);
+    res.status(400).json({ message: err.message || 'Failed to initialize study import' });
+  }
+});
+
+// POST append chunk of records during chunked study backup import
+router.post('/import-backup/:studyId/chunk', checkStudyAccess, requireAdmin, async (req, res) => {
+  try {
+    const result = await importBackupChunk(req.params.studyId, req.body, req.user);
+    res.status(200).json(result);
+  } catch (err) {
+    console.error('Error importing backup chunk:', err);
+    res.status(400).json({ message: err.message || 'Failed to import backup chunk' });
   }
 });
 

@@ -4,7 +4,8 @@ import { getApiUrl } from '../utils/apiConfig';
 import {
   downloadStudyExcelBackup,
   isFullBackupWorkbook,
-  parseStudyBackupWorkbook
+  parseStudyBackupWorkbook,
+  importStudyBackupChunked
 } from '../utils/studyExcelBackup';
 import './PHAStartMenu.css';
 
@@ -202,18 +203,7 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit, isAdmin }) => {
           return;
         }
         const backupPayload = parseStudyBackupWorkbook(workbook);
-        const importRes = await fetch(`${baseUrl}/api/studies/import-backup`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify(backupPayload)
-        });
-        const importData = await importRes.json().catch(() => ({}));
-        if (!importRes.ok) {
-          throw new Error(importData.message || 'Failed to import study backup.');
-        }
+        const importData = await importStudyBackupChunked(backupPayload, token);
 
         const c = importData.counts || {};
         alert(

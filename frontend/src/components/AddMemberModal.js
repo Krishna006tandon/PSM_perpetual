@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { getApiUrl } from '../utils/apiConfig';
 import './AddMemberModal.css';
+
+const API_BASE = getApiUrl();
 
 const ROLES = [
   'Study Leader',
@@ -43,7 +46,8 @@ const AddMemberModal = ({ studyId, member, onClose, onSuccess }) => {
     phone: member?.phone || '',
     company: member?.company || '',
     role: member?.role || 'Study Leader',
-    discipline: member?.discipline || 'Process Safety'
+    discipline: member?.discipline || 'Process Safety',
+    resetPassword: false
   });
 
   useEffect(() => {
@@ -54,7 +58,8 @@ const AddMemberModal = ({ studyId, member, onClose, onSuccess }) => {
         phone: member.phone || '',
         company: member.company || '',
         role: member.role || 'Study Leader',
-        discipline: member.discipline || 'Process Safety'
+        discipline: member.discipline || 'Process Safety',
+        resetPassword: false
       });
     }
   }, [member]);
@@ -62,7 +67,8 @@ const AddMemberModal = ({ studyId, member, onClose, onSuccess }) => {
   const [loading, setLoading] = useState(false);
 
   const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    setFormData({ ...formData, [e.target.name]: value });
   };
 
   const handleSubmit = async (e) => {
@@ -72,9 +78,13 @@ const AddMemberModal = ({ studyId, member, onClose, onSuccess }) => {
     try {
       const token = localStorage.getItem('token');
       const url = isEdit 
-        ? `https://api.perpetualsolutions.co.in/api/teams/${member._id}`
-        : `https://api.perpetualsolutions.co.in/api/teams/${studyId}`;
+        ? `${API_BASE}/api/teams/${member._id}`
+        : `${API_BASE}/api/teams/${studyId}`;
       const method = isEdit ? 'PUT' : 'POST';
+
+      const payload = isEdit
+        ? (({ resetPassword, ...rest }) => rest)(formData)
+        : formData;
 
       const response = await fetch(url, {
         method,
@@ -82,7 +92,7 @@ const AddMemberModal = ({ studyId, member, onClose, onSuccess }) => {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(payload)
       });
 
       if (response.ok) {
@@ -165,6 +175,36 @@ const AddMemberModal = ({ studyId, member, onClose, onSuccess }) => {
               ))}
             </select>
           </div>
+          {!isEdit && (
+            <div className="form-group-row" style={{ borderBottom: 'none', paddingBottom: 0 }}>
+              <label>CREDENTIALS</label>
+              <label
+                style={{
+                  flex: 1,
+                  width: 'auto',
+                  textAlign: 'left',
+                  paddingRight: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontSize: '12px',
+                  fontWeight: 500,
+                  color: 'var(--text-primary, #475569)',
+                  letterSpacing: 'normal',
+                  cursor: 'pointer'
+                }}
+              >
+                <input
+                  type="checkbox"
+                  name="resetPassword"
+                  checked={formData.resetPassword}
+                  onChange={handleChange}
+                  style={{ flex: 'none', width: '16px', height: '16px', cursor: 'pointer' }}
+                />
+                <span>Generate &amp; email new password if account already exists</span>
+              </label>
+            </div>
+          )}
 
           <div className="member-modal-footer">
             <button type="button" className="btn-cancel" onClick={onClose}>CANCEL</button>

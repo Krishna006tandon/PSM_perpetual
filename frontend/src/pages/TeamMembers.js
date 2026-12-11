@@ -2,7 +2,10 @@ import React, { useState, useEffect } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import AddMemberModal from '../components/AddMemberModal';
 import AttendanceSheet from '../components/AttendanceSheet';
+import { getApiUrl } from '../utils/apiConfig';
 import './TeamMembers.css';
+
+const API_BASE = getApiUrl();
 
 const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, onUpdate }) => {
   const [members, setMembers] = useState([]);
@@ -24,6 +27,10 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
   const [memberToDelete, setMemberToDelete] = useState(null);
   const [deleteReason, setDeleteReason] = useState('');
 
+  // Credential Email Status State
+  const [statusBanner, setStatusBanner] = useState(null);
+  const [sendingCredentialsId, setSendingCredentialsId] = useState(null);
+
   useEffect(() => {
     if (study?.meetingDates) {
       setMeetingDates(study.meetingDates);
@@ -33,7 +40,7 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
   const fetchMembers = async () => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/teams/${study._id}`, {
+      const response = await fetch(`${API_BASE}/api/teams/${study._id}`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -58,6 +65,65 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
   const handleMemberAdded = (newMember) => {
     setMembers(prev => [...prev, newMember]);
     setIsModalOpen(false);
+
+    if (newMember.emailSent === false) {
+      setStatusBanner({
+        type: 'warning',
+        text: `${newMember.fullName} was added, but the invitation email could not be sent. Please check server email settings.`
+      });
+    } else if (newMember.accountStatus === 'created') {
+      setStatusBanner({
+        type: 'success',
+        text: `${newMember.fullName} added! Login email and temporary password were sent to ${newMember.email}.`
+      });
+    } else if (newMember.accountStatus === 'password_reset') {
+      setStatusBanner({
+        type: 'success',
+        text: `${newMember.fullName} added! Login email and a new temporary password were sent to ${newMember.email}.`
+      });
+    } else {
+      setStatusBanner({
+        type: 'info',
+        text: `${newMember.fullName} added! ${newMember.email} already has an account, so an invite with their login email and password-reset link was sent. Click 🔑 on their row to generate and email a new password.`
+      });
+    }
+  };
+
+  const handleSendCredentials = async (member) => {
+    if (!window.confirm(`Generate a new temporary password and send login credentials to ${member.fullName} (${member.email})?`)) {
+      return;
+    }
+
+    setSendingCredentialsId(member._id);
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_BASE}/api/teams/${member._id}/send-credentials`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      const data = await response.json();
+      if (response.ok) {
+        setStatusBanner({
+          type: 'success',
+          text: `Login email and new temporary password sent to ${member.email}.`
+        });
+      } else {
+        setStatusBanner({
+          type: 'warning',
+          text: data.message || 'Failed to send login credentials.'
+        });
+      }
+    } catch (error) {
+      console.error('Failed to send credentials:', error);
+      setStatusBanner({
+        type: 'warning',
+        text: 'Failed to send login credentials.'
+      });
+    } finally {
+      setSendingCredentialsId(null);
+    }
   };
 
   // Update existing member in place
@@ -69,7 +135,7 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
   const handleRoleChange = async (memberId, newRole) => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/teams/${memberId}`, {
+      const response = await fetch(`${API_BASE}/api/teams/${memberId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -99,7 +165,7 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
       const member = members.find(m => m._id === memberId);
       const updatedAttendance = { ...member.attendanceDates, [date]: present };
       
-      await fetch(`https://api.perpetualsolutions.co.in/api/teams/${memberId}`, {
+      await fetch(`${API_BASE}/api/teams/${memberId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -200,7 +266,7 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
       // 2. Persist attendance updates for members who had records on oldDate
       for (const m of updatedMembers) {
         if (m.attendanceDates && m.attendanceDates[editDateInput] !== undefined) {
-          await fetch(`https://api.perpetualsolutions.co.in/api/teams/${m._id}`, {
+          await fetch(`${API_BASE}/api/teams/${m._id}`, {
             method: 'PUT',
             headers: {
               'Content-Type': 'application/json',
@@ -251,7 +317,7 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/teams/${memberToDelete._id}`, {
+      const response = await fetch(`${API_BASE}/api/teams/${memberToDelete._id}`, {
         method: 'DELETE',
         headers: {
           'Content-Type': 'application/json',
@@ -307,6 +373,58 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
         <div className="team-warning-banner">
           <span className="info-icon">ℹ️</span> TEAM MEMBERS ADDED HERE ARE AUTOMATICALLY AVAILABLE AS OWNERS IN THE ACTION TRACKING SYSTEM
         </div>
+
+        {statusBanner && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              padding: '12px 16px',
+              marginBottom: '16px',
+              borderRadius: '8px',
+              fontSize: '13px',
+              fontWeight: 500,
+              backgroundColor:
+                statusBanner.type === 'success'
+                  ? '#ecfdf5'
+                  : statusBanner.type === 'warning'
+                    ? '#fef2f2'
+                    : '#eff6ff',
+              border: `1px solid ${
+                statusBanner.type === 'success'
+                  ? '#a7f3d0'
+                  : statusBanner.type === 'warning'
+                    ? '#fecaca'
+                    : '#bfdbfe'
+              }`,
+              color:
+                statusBanner.type === 'success'
+                  ? '#065f46'
+                  : statusBanner.type === 'warning'
+                    ? '#991b1b'
+                    : '#1e40af'
+            }}
+          >
+            <span>{statusBanner.text}</span>
+            <button
+              type="button"
+              onClick={() => setStatusBanner(null)}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: 'inherit',
+                cursor: 'pointer',
+                fontSize: '16px',
+                lineHeight: 1
+              }}
+              aria-label="Dismiss message"
+            >
+              &times;
+            </button>
+          </div>
+        )}
 
         {!loading && members.length === 0 && (
           <div className="team-empty-state">
@@ -424,6 +542,22 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
                     ))}
                     {canEdit && (
                       <td style={{textAlign: 'center', whiteSpace: 'nowrap'}}>
+                        <button 
+                          onClick={() => handleSendCredentials(member)}
+                          disabled={sendingCredentialsId === member._id}
+                          style={{
+                            background: 'none', 
+                            border: 'none', 
+                            color: '#0d9488', 
+                            cursor: sendingCredentialsId === member._id ? 'wait' : 'pointer',
+                            fontSize: '16px',
+                            marginRight: '8px',
+                            opacity: sendingCredentialsId === member._id ? 0.5 : 1
+                          }}
+                          title="Reset Password & Send Login Credentials"
+                        >
+                          🔑
+                        </button>
                         <button 
                           onClick={() => setMemberToEdit(member)}
                           style={{

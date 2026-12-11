@@ -9,6 +9,7 @@ const User = require('../models/User');
 
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
+const { requireStudyEditor } = require('../middleware/roleAuth');
 
 const DEFAULT_FRONTEND_URL = 'https://psm.perpetualsolutions.co.in';
 
@@ -107,6 +108,7 @@ const buildInvitationEmailHtml = ({
 
 // Apply auth middleware to all team routes
 router.use(auth);
+router.use((req, res, next) => (req.method === 'GET' ? next() : requireStudyEditor(req, res, next)));
 
 // Apply checkStudyAccess middleware to routes targeting a specific study
 router.use('/:studyId', checkStudyAccess);

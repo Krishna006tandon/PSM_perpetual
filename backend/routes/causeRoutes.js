@@ -3,9 +3,11 @@ const router = express.Router();
 const Cause = require('../models/Cause');
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
+const { requireStudyEditor } = require('../middleware/roleAuth');
 
 // Apply auth middleware
 router.use(auth);
+router.use((req, res, next) => (req.method === 'GET' ? next() : requireStudyEditor(req, res, next)));
 
 // PUT to reorder causes in bulk (must come before /:studyId checkStudyAccess)
 router.put('/reorder', async (req, res) => {

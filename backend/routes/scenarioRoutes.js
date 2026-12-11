@@ -3,7 +3,88 @@ const router = express.Router();
 const Scenario = require('../models/Scenario');
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
+const { isStudyEditor, isActionOwner, requireStudyEditor } = require('../middleware/roleAuth');
 const { syncBowTiesFromPHA } = require('../services/bowtieSyncService');
+
+const getMapOrObjVal = (mapOrObj, key) => {
+  if (!mapOrObj) return '';
+  if (typeof mapOrObj.get === 'function') return mapOrObj.get(key) || '';
+  return mapOrObj[key] || '';
+};
+
+const getMapOrObjEntries = (mapOrObj) => {
+  if (!mapOrObj) return {};
+  if (typeof mapOrObj.entries === 'function') return Object.fromEntries(mapOrObj.entries());
+  return { ...mapOrObj };
+};
+
+const buildActionHistoryEntries = (existing, incoming, user, explicitComment = '') => {
+  const entries = [];
+  const baseActor = {
+    updatedByUserId: user?.userId || undefined,
+    updatedByName: user?.name || user?.email || 'User',
+    updatedByEmail: user?.email || '',
+    updatedByRole: user?.role || '',
+    updatedAt: new Date()
+  };
+
+  const trackSimpleField = (fieldKey, label) => {
+    if (incoming[fieldKey] === undefined) return;
+    const oldVal = String(existing[fieldKey] || '');
+    const newVal = String(incoming[fieldKey] || '');
+    if (oldVal !== newVal) {
+      entries.push({
+        field: label,
+        oldValue: oldVal,
+        newValue: newVal,
+        comment: explicitComment || '',
+        ...baseActor
+      });
+    }
+  };
+
+  trackSimpleField('status', 'Status');
+  trackSimpleField('remarks', 'Remarks');
+  trackSimpleField('additionalProtection', 'Recommendation');
+
+  if (incoming.actionTrackingData && typeof incoming.actionTrackingData === 'object') {
+    const incomingMap = incoming.actionTrackingData;
+    const oldMap = getMapOrObjEntries(existing.actionTrackingData);
+    const allKeys = new Set([...Object.keys(oldMap), ...Object.keys(incomingMap)]);
+    for (const key of allKeys) {
+      if (incomingMap[key] === undefined) continue;
+      const oldVal = String(getMapOrObjVal(existing.actionTrackingData, key) || '');
+      const newVal = String(incomingMap[key] || '');
+      if (oldVal !== newVal) {
+        const fieldLabel =
+          key === 'assignAction'
+            ? 'Responsible Person'
+            : key === 'dueDate'
+              ? 'Due Date'
+              : `Action Field (${key})`;
+        entries.push({
+          field: fieldLabel,
+          oldValue: oldVal,
+          newValue: newVal,
+          comment: explicitComment || '',
+          ...baseActor
+        });
+      }
+    }
+  }
+
+  if (entries.length === 0 && explicitComment && explicitComment.trim()) {
+    entries.push({
+      field: 'Comment',
+      oldValue: '',
+      newValue: explicitComment.trim(),
+      comment: explicitComment.trim(),
+      ...baseActor
+    });
+  }
+
+  return entries;
+};
 
 // Apply auth middleware
 router.use(auth);
@@ -113,7 +194,7 @@ router.get('/:studyId', async (req, res) => {
 });
 
 // POST a new scenario row
-router.post('/:studyId', async (req, res) => {
+router.post('/:studyId', requireStudyEditor, async (req, res) => {
   try {
     const { insertAfterScenarioId, insertBeforeScenarioId, ...bodyData } = req.body;
     let newOrder;
@@ -171,7 +252,7 @@ router.post('/:studyId', async (req, res) => {
 
 // PUT to update a specific scenario
 // PUT toggle LOPA for scenario(s) in a consequence group or by ids
-router.put('/:studyId/toggle-lopa', async (req, res) => {
+router.put('/:studyId/toggle-lopa', requireStudyEditor, async (req, res) => {
   try {
     const { scenarioIds, scenarioId, consequenceGroupId, isLopa } = req.body;
     let filter = { studyId: req.params.studyId };
@@ -199,7 +280,7 @@ router.put('/:studyId/toggle-lopa', async (req, res) => {
 });
 
 // PUT toggle BowTie for scenario(s) in a consequence group or by ids
-router.put('/:studyId/toggle-bowtie', async (req, res) => {
+router.put('/:studyId/toggle-bowtie', requireStudyEditor, async (req, res) => {
   try {
     const { scenarioIds, scenarioId, consequenceGroupId, isBowtie } = req.body;
     let filter = { studyId: req.params.studyId };
@@ -230,19 +311,117 @@ router.put('/:studyId/toggle-bowtie', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   try {
-    const updatedScenario = await Scenario.findByIdAndUpdate(
-      req.params.id,
-      { $set: req.body },
-      { new: true, runValidators: true }
-    )
-    .populate('nodeId')
-    .populate('deviationId')
-    .populate('causeId');
-    
-    if (!updatedScenario) {
+    const editorAllowed = isStudyEditor(req.user.role);
+    const actionOwnerAllowed = isActionOwner(req.user.role);
+
+    if (!editorAllowed && !actionOwnerAllowed) {
+      return res.status(403).json({
+        message: 'Read-only access: You do not have permission to edit scenarios.'
+      });
+    }
+
+    const existing = await Scenario.findById(req.params.id);
+    if (!existing) {
       return res.status(404).json({ message: 'Scenario not found' });
     }
-    
+
+    const { actionComment, ...incomingBody } = req.body || {};
+    let updateFields = incomingBody;
+
+    if (!editorAllowed && actionOwnerAllowed) {
+      const allowedKeys = new Set(['status', 'remarks']);
+      const disallowedKeys = Object.keys(incomingBody).filter(k => !allowedKeys.has(k));
+      if (disallowedKeys.length > 0) {
+        return res.status(403).json({
+          message: 'Action Owner can only update Action Tracking Status and Remarks/Comments.'
+        });
+      }
+      updateFields = {};
+      if (incomingBody.status !== undefined) updateFields.status = incomingBody.status;
+      if (incomingBody.remarks !== undefined) updateFields.remarks = incomingBody.remarks;
+    }
+
+    const historyEntries = buildActionHistoryEntries(
+      existing,
+      updateFields,
+      req.user,
+      typeof actionComment === 'string' ? actionComment.trim() : ''
+    );
+
+    const updateOp = {};
+    if (Object.keys(updateFields).length > 0) {
+      updateOp.$set = updateFields;
+    }
+    if (historyEntries.length > 0) {
+      updateOp.$push = { actionHistory: { $each: historyEntries } };
+    }
+
+    if (Object.keys(updateOp).length === 0) {
+      const populatedExisting = await Scenario.findById(existing._id)
+        .populate('nodeId')
+        .populate('deviationId')
+        .populate('causeId');
+      return res.json(populatedExisting);
+    }
+
+    const updatedScenario = await Scenario.findByIdAndUpdate(
+      req.params.id,
+      updateOp,
+      { new: true, runValidators: true }
+    )
+      .populate('nodeId')
+      .populate('deviationId')
+      .populate('causeId');
+
+    res.json(updatedScenario);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+// POST dedicated Action Tracking status & comment update (for Action Owners & Study Editors)
+router.post('/:id/action-update', async (req, res) => {
+  try {
+    if (!isStudyEditor(req.user.role) && !isActionOwner(req.user.role)) {
+      return res.status(403).json({
+        message: 'Read-only access: You cannot update Action Tracking status.'
+      });
+    }
+
+    const existing = await Scenario.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ message: 'Scenario not found' });
+    }
+
+    const { status, remarks, comment } = req.body || {};
+    const updateFields = {};
+    if (status !== undefined) updateFields.status = status;
+    if (remarks !== undefined) updateFields.remarks = remarks;
+
+    const cleanComment = typeof comment === 'string' ? comment.trim() : '';
+    const historyEntries = buildActionHistoryEntries(existing, updateFields, req.user, cleanComment);
+
+    const updateOp = {};
+    if (Object.keys(updateFields).length > 0) {
+      updateOp.$set = updateFields;
+    }
+    if (historyEntries.length > 0) {
+      updateOp.$push = { actionHistory: { $each: historyEntries } };
+    }
+
+    if (Object.keys(updateOp).length === 0) {
+      return res.status(400).json({ message: 'Provide a status change, remark, or comment.' });
+    }
+
+    const updatedScenario = await Scenario.findByIdAndUpdate(
+      req.params.id,
+      updateOp,
+      { new: true, runValidators: true }
+    )
+      .populate('nodeId')
+      .populate('deviationId')
+      .populate('causeId');
+
     res.json(updatedScenario);
   } catch (err) {
     res.status(400).json({ message: err.message });
@@ -250,7 +429,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE a specific scenario
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireStudyEditor, async (req, res) => {
   try {
     const deletedScenario = await Scenario.findByIdAndDelete(req.params.id);
     if (!deletedScenario) {
@@ -263,7 +442,7 @@ router.delete('/:id', async (req, res) => {
 });
 
 // POST bulk duplicate scenarios
-router.post('/:studyId/bulk-duplicate', async (req, res) => {
+router.post('/:studyId/bulk-duplicate', requireStudyEditor, async (req, res) => {
   try {
     const { scenarioIds, targetNodeId, insertAfterScenarioId } = req.body;
     if (!scenarioIds || !scenarioIds.length) {
@@ -383,7 +562,7 @@ router.post('/:studyId/bulk-duplicate', async (req, res) => {
 });
 
 // POST bulk paste scenarios (from Excel or PHA clipboard)
-router.post('/:studyId/bulk-paste', async (req, res) => {
+router.post('/:studyId/bulk-paste', requireStudyEditor, async (req, res) => {
   try {
     const { rows, targetNodeId, insertAfterScenarioId } = req.body;
     if (!rows || !Array.isArray(rows) || !rows.length) {
@@ -552,7 +731,7 @@ router.post('/:studyId/bulk-paste', async (req, res) => {
 });
 
 // POST restore deleted scenarios (undo deletion)
-router.post('/:studyId/restore', async (req, res) => {
+router.post('/:studyId/restore', requireStudyEditor, async (req, res) => {
   try {
     const { scenarios } = req.body;
     if (!scenarios || !Array.isArray(scenarios) || scenarios.length === 0) {

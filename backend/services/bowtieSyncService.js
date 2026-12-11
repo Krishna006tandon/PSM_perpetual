@@ -217,7 +217,7 @@ async function syncBowTiesFromPHA(studyId) {
     groupMap.get(groupKey).push(sc);
   }
 
-  const existingPhaBowties = await BowTie.find({ studyId, isFromPha: true });
+  const existingPhaBowties = await BowTie.find({ studyId, isFromPha: true, isMerged: { $ne: true } });
   const matchedBowtieIds = new Set();
 
   for (const [groupKey, groupScenarios] of groupMap.entries()) {
@@ -311,7 +311,113 @@ async function syncBowTiesFromPHA(studyId) {
   }
 }
 
+/**
+ * Combines barriers and metadata from multiple BowTies or PHA Scenario groups
+ * into a single Merged BowTie payload while preserving distinct Threat & Consequence branches.
+ */
+function buildMergedBowtiePayload({
+  sourceBowties = [],
+  phaGroupPayloads = [],
+  eventName,
+  section,
+  hazardDescription,
+  riskRating
+}) {
+  const cleanEventName = String(eventName || '').trim() || 'Merged Top Event';
+  const combinedBarriers = [];
+  const seenBarrierKeys = new Set();
+  const consGroupSet = new Set();
+  const mergedFromIds = [];
+  const sections = [];
+  const hazards = [];
+  let maxRisk = 0;
+  let totalUnclassified = 0;
+  let firstNodeId = null;
+  let firstDeviationId = null;
+  let firstScenarioId = null;
+
+  const pushBarrierDeduped = (bObj, fallbackThreat, fallbackCons) => {
+    const type = bObj.barrier_type === 'consequence' ? 'consequence' : 'cause';
+    const branchName =
+      (bObj.threat_or_consequence_name && bObj.threat_or_consequence_name.trim()) ||
+      (type === 'cause' ? fallbackThreat : fallbackCons) ||
+      '';
+    const pbText = Array.isArray(bObj.pb) ? bObj.pb.join('|').trim().toLowerCase() : String(bObj.pb || '').trim().toLowerCase();
+    const dedupKey = bObj.phaSafeguardKey
+      ? `${type}::${branchName.toLowerCase()}::key:${bObj.phaSafeguardKey}`
+      : `${type}::${branchName.toLowerCase()}::pb:${pbText}`;
+
+    if (seenBarrierKeys.has(dedupKey)) return;
+    seenBarrierKeys.add(dedupKey);
+
+    const { _id, createdAt, updatedAt, ...rest } = bObj;
+    combinedBarriers.push({
+      ...rest,
+      event_name: cleanEventName,
+      barrier_type: type,
+      threat_or_consequence_name: branchName
+    });
+  };
+
+  for (const bt of sourceBowties) {
+    if (bt._id) mergedFromIds.push(bt._id);
+    if (!firstNodeId && bt.nodeId) firstNodeId = bt.nodeId?._id || bt.nodeId;
+    if (!firstDeviationId && bt.deviationId) firstDeviationId = bt.deviationId?._id || bt.deviationId;
+    if (!firstScenarioId && bt.scenarioId) firstScenarioId = bt.scenarioId?._id || bt.scenarioId;
+
+    if (bt.consequenceGroupId) consGroupSet.add(bt.consequenceGroupId);
+    (bt.consequenceGroupIds || []).forEach(gid => gid && consGroupSet.add(gid));
+    if (bt.section && !sections.includes(bt.section)) sections.push(bt.section);
+    if (bt.hazardDescription && !hazards.includes(bt.hazardDescription)) hazards.push(bt.hazardDescription);
+    if (Number(bt.riskRating) > maxRisk) maxRisk = Number(bt.riskRating);
+    totalUnclassified += Number(bt.unclassifiedSafeguardCount) || 0;
+
+    const fallbackThreat = bt.defaultThreatName || bt.eventName || 'Threat';
+    const fallbackCons = bt.defaultConsequenceName || bt.eventName || 'Consequence';
+    (bt.barriers || []).forEach(b => {
+      const bObj = b.toObject ? b.toObject() : { ...b };
+      pushBarrierDeduped(bObj, fallbackThreat, fallbackCons);
+    });
+  }
+
+  for (const p of phaGroupPayloads) {
+    if (!p) continue;
+    if (!firstNodeId && p.nodeId) firstNodeId = p.nodeId;
+    if (!firstDeviationId && p.deviationId) firstDeviationId = p.deviationId;
+    if (!firstScenarioId && p.scenarioId) firstScenarioId = p.scenarioId;
+    if (p.consequenceGroupId) consGroupSet.add(p.consequenceGroupId);
+    if (p.section && !sections.includes(p.section)) sections.push(p.section);
+    if (p.hazardDescription && !hazards.includes(p.hazardDescription)) hazards.push(p.hazardDescription);
+    if (Number(p.riskRating) > maxRisk) maxRisk = Number(p.riskRating);
+    totalUnclassified += Number(p.unclassifiedSafeguardCount) || 0;
+
+    (p.barriers || []).forEach(b => {
+      pushBarrierDeduped({ ...b }, p.defaultThreatName || 'Threat', p.defaultConsequenceName || 'Consequence');
+    });
+  }
+
+  return {
+    scenarioId: firstScenarioId,
+    nodeId: firstNodeId,
+    deviationId: firstDeviationId,
+    consequenceGroupIds: Array.from(consGroupSet),
+    mergedFromIds,
+    isFromPha: false,
+    isMerged: true,
+    eventName: cleanEventName,
+    section: section !== undefined && String(section).trim() !== '' ? String(section).trim() : sections.slice(0, 3).join(' | '),
+    hazardDescription:
+      hazardDescription !== undefined && String(hazardDescription).trim() !== ''
+        ? String(hazardDescription).trim()
+        : hazards.slice(0, 4).join(' || '),
+    riskRating: riskRating !== undefined && riskRating !== '' ? Number(riskRating) : maxRisk,
+    unclassifiedSafeguardCount: totalUnclassified,
+    barriers: combinedBarriers
+  };
+}
+
 module.exports = {
   buildPhaBowtiePayload,
-  syncBowTiesFromPHA
+  syncBowTiesFromPHA,
+  buildMergedBowtiePayload
 };

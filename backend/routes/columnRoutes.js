@@ -2,8 +2,10 @@ const express = require('express');
 const router = express.Router();
 const ColumnSetting = require('../models/ColumnSetting');
 const auth = require('../middleware/auth');
+const { requireStudyEditor } = require('../middleware/roleAuth');
 
 router.use(auth);
+router.use((req, res, next) => (req.method === 'GET' ? next() : requireStudyEditor(req, res, next)));
 
 // GET columns for a specific registry type within a study
 router.get('/:studyId/:registryType', async (req, res) => {

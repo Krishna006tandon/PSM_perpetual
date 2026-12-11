@@ -2,9 +2,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import cytoscape from 'cytoscape';
 import * as XLSX from 'xlsx';
+import { getApiUrl } from '../utils/apiConfig';
 import './BowTieAnalysis.css';
 
-const API_BASE = (process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in').replace(/\/$/, '') + '/api';
+const API_BASE = `${getApiUrl()}/api`;
 
 const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit }) => {
   const [bowties, setBowties] = useState([]);
@@ -26,6 +27,20 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
     riskRating: 6,
     scenarioId: ''
   });
+
+  // Merge BowTie States
+  const [selectedMergeIds, setSelectedMergeIds] = useState([]);
+  const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
+  const [mergeMode, setMergeMode] = useState('bowties'); // 'bowties' | 'pha'
+  const [selectedMergeScenarioIds, setSelectedMergeScenarioIds] = useState([]);
+  const [mergeScenarioSearch, setMergeScenarioSearch] = useState('');
+  const [mergeFormData, setMergeFormData] = useState({
+    eventName: '',
+    section: '',
+    hazardDescription: '',
+    riskRating: 6
+  });
+  const [isMerging, setIsMerging] = useState(false);
 
   // Selected Node in Cytoscape for Drawer
   const [selectedNodeData, setSelectedNodeData] = useState(null);
@@ -179,8 +194,12 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
       const LEFT_X = CENTER_X + consWidth;
 
       const elements = [];
-      const maxNodes = Math.max((design.causes || []).length, (design.consequences || []).length, 1);
+      const causesArr = design.causes || [];
+      const consArr = design.consequences || [];
+      const maxNodes = Math.max(causesArr.length, consArr.length, 1);
       const centerY = START_Y + ((maxNodes - 1) * GAP_Y) / 2;
+      const consStartY = centerY - ((Math.max(consArr.length, 1) - 1) * GAP_Y) / 2;
+      const causeStartY = centerY - ((Math.max(causesArr.length, 1) - 1) * GAP_Y) / 2;
 
       // 1. Central Event Node
       elements.push({
@@ -194,8 +213,8 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
       });
 
       // 2. Consequences (Right side)
-      (design.consequences || []).forEach((c, i) => {
-        const y = START_Y + i * GAP_Y;
+      consArr.forEach((c, i) => {
+        const y = consStartY + i * GAP_Y;
         const cid = `cons-${i}`;
         elements.push({
           data: { id: cid, label: c.name, type: "consequence", raw: c },
@@ -250,8 +269,8 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
       });
 
       // 3. Causes (Left side)
-      (design.causes || []).forEach((c, i) => {
-        const y = START_Y + i * GAP_Y;
+      causesArr.forEach((c, i) => {
+        const y = causeStartY + i * GAP_Y;
         const cid = `cause-${i}`;
 
         elements.push({
@@ -902,6 +921,97 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
     onNavigate('pha-worksheets');
   };
 
+  const toggleMergeSelection = (bowtieId) => {
+    setSelectedMergeIds(prev =>
+      prev.includes(bowtieId) ? prev.filter(id => id !== bowtieId) : [...prev, bowtieId]
+    );
+  };
+
+  const toggleMergeScenarioSelection = (scenarioId) => {
+    setSelectedMergeScenarioIds(prev =>
+      prev.includes(scenarioId) ? prev.filter(id => id !== scenarioId) : [...prev, scenarioId]
+    );
+  };
+
+  const openMergeModal = (mode = 'bowties') => {
+    setMergeMode(mode);
+    setMergeScenarioSearch('');
+    if (mode === 'bowties') {
+      const selectedList = bowties.filter(b => selectedMergeIds.includes(b._id));
+      const first = selectedList[0];
+      const maxRisk = selectedList.reduce((m, b) => Math.max(m, Number(b.riskRating) || 0), 6);
+      const uniqueSections = [...new Set(selectedList.map(b => b.section).filter(Boolean))];
+      setMergeFormData({
+        eventName: first?.eventName || '',
+        section: uniqueSections.slice(0, 2).join(' | '),
+        hazardDescription: selectedList.map(b => b.eventName).filter(Boolean).join(' + '),
+        riskRating: maxRisk
+      });
+    } else {
+      setMergeFormData({
+        eventName: '',
+        section: '',
+        hazardDescription: '',
+        riskRating: 6
+      });
+    }
+    setIsMergeModalOpen(true);
+  };
+
+  const handleCreateMergedBowtie = async (e) => {
+    e.preventDefault();
+    if (!mergeFormData.eventName.trim()) {
+      alert('Please enter a Top Event Name for the merged BowTie.');
+      return;
+    }
+
+    if (mergeMode === 'bowties' && selectedMergeIds.length < 2) {
+      alert('Please select at least 2 BowTies to merge.');
+      return;
+    }
+    if (mergeMode === 'pha' && selectedMergeScenarioIds.length < 2) {
+      alert('Please select at least 2 PHA Scenarios to merge.');
+      return;
+    }
+
+    setIsMerging(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/bowtie/study/${study._id}/merge`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          sourceBowtieIds: mergeMode === 'bowties' ? selectedMergeIds : [],
+          scenarioIds: mergeMode === 'pha' ? selectedMergeScenarioIds : [],
+          eventName: mergeFormData.eventName.trim(),
+          section: mergeFormData.section,
+          hazardDescription: mergeFormData.hazardDescription,
+          riskRating: mergeFormData.riskRating
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.message || 'Failed to merge BowTies.');
+        return;
+      }
+
+      setBowties(prev => [data, ...prev]);
+      setSelectedMergeIds([]);
+      setSelectedMergeScenarioIds([]);
+      setIsMergeModalOpen(false);
+      loadBowtieDetail(data._id, 'graph');
+    } catch (err) {
+      console.error('Error merging BowTies:', err);
+      alert('Failed to create merged BowTie.');
+    } finally {
+      setIsMerging(false);
+    }
+  };
+
   // Filtered bowties for Hub
   const filteredBowties = bowties.filter(b => {
     if (!searchQuery.trim()) return true;
@@ -954,12 +1064,14 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                 &larr; All BowTies
               </button>
             )}
-            <button 
-              className="btn-bowtie-primary" 
-              onClick={() => setIsNewModalOpen(true)}
-            >
-              + New BowTie
-            </button>
+            {canEdit && (
+              <button 
+                className="btn-bowtie-primary" 
+                onClick={() => setIsNewModalOpen(true)}
+              >
+                + New BowTie
+              </button>
+            )}
           </div>
         </div>
 
@@ -1010,7 +1122,27 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
-              <div style={{ display: 'flex', gap: '10px' }}>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                {canEdit && selectedMergeIds.length >= 2 && (
+                  <button
+                    type="button"
+                    className="btn-bowtie-primary"
+                    onClick={() => openMergeModal('bowties')}
+                    title="Combine selected BowTies into one merged BowTie (originals remain in Hub)"
+                  >
+                    🔗 Merge Selected ({selectedMergeIds.length})
+                  </button>
+                )}
+                {canEdit && studyScenarios.length >= 2 && (
+                  <button
+                    type="button"
+                    className="btn-bowtie-secondary"
+                    onClick={() => openMergeModal('pha')}
+                    title="Build one merged BowTie from multiple PHA Scenarios"
+                  >
+                    🔗 Merge from PHA
+                  </button>
+                )}
                 {bowties.length > 0 && (
                   <button 
                     className="btn-bowtie-secondary"
@@ -1047,6 +1179,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                 <table className="bowtie-table">
                   <thead>
                     <tr>
+                      {canEdit && <th style={{ width: '36px', textAlign: 'center' }} title="Select BowTies to Merge">Merge</th>}
                       <th style={{ width: '40px' }}>#</th>
                       <th>Top Event / Scenario</th>
                       <th>Section / Node</th>
@@ -1065,10 +1198,26 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
 
                       return (
                         <tr key={bt._id}>
+                          {canEdit && (
+                            <td style={{ textAlign: 'center' }}>
+                              <input
+                                type="checkbox"
+                                checked={selectedMergeIds.includes(bt._id)}
+                                onChange={() => toggleMergeSelection(bt._id)}
+                                style={{ width: '16px', height: '16px', cursor: 'pointer' }}
+                                title="Select to merge into a combined BowTie"
+                              />
+                            </td>
+                          )}
                           <td>{index + 1}</td>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                               <div className="bowtie-event-title">{bt.eventName}</div>
+                              {bt.isMerged && (
+                                <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: '#e0e7ff', color: '#3730a3', border: '1px solid #a5b4fc' }}>
+                                  🔗 MERGED
+                                </span>
+                              )}
                               {bt.isFromPha && (
                                 <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: '#fce7f3', color: '#be185d', border: '1px solid #f9a8d4' }}>
                                   🔗 PHA
@@ -1129,13 +1278,15 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                               >
                                 📥 Excel
                               </button>
-                              <button 
-                                className="btn-icon-action danger"
-                                title="Delete BowTie"
-                                onClick={(e) => handleDeleteBowtie(bt._id, e)}
-                              >
-                                🗑️
-                              </button>
+                              {canEdit && (
+                                <button 
+                                  className="btn-icon-action danger"
+                                  title="Delete BowTie"
+                                  onClick={(e) => handleDeleteBowtie(bt._id, e)}
+                                >
+                                  🗑️
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1371,9 +1522,11 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('consequence-barriers')}>🛡️ Consequence Barriers</button>
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('rm-recommendations')}>📋 RM Recommendations</button>
               </div>
-              <button className="btn-bowtie-primary" onClick={() => openBarrierModal('cause')}>
-                + Add Cause Barrier
-              </button>
+              {canEdit && (
+                <button className="btn-bowtie-primary" onClick={() => openBarrierModal('cause')}>
+                  + Add Cause Barrier
+                </button>
+              )}
             </div>
 
             <div className="bowtie-table-card" style={{ margin: 0 }}>
@@ -1389,14 +1542,14 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                     <th>P</th>
                     <th>R</th>
                     <th>Recommendation</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
+                    {canEdit && <th style={{ textAlign: 'right' }}>Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {(selectedBowtie.barriers || []).filter(b => b.barrier_type === 'cause').length === 0 ? (
                     <tr>
-                      <td colSpan="10" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
-                        No cause barriers added yet. Click "+ Add Cause Barrier" to add one.
+                      <td colSpan={canEdit ? '10' : '9'} style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                        No cause barriers added yet.
                       </td>
                     </tr>
                   ) : (
@@ -1411,16 +1564,18 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                         <td>{b.p}</td>
                         <td><span className="bowtie-count-chip barrier">{b.r}</span></td>
                         <td>{b.recommendation || '-'}</td>
-                        <td>
-                          <div className="bowtie-actions-cell" style={{ justifyContent: 'flex-end' }}>
-                            <button className="btn-icon-action" onClick={() => openBarrierModal('cause', b)}>
-                              ✏️ Edit
-                            </button>
-                            <button className="btn-icon-action danger" onClick={() => handleDeleteBarrier(b._id)}>
-                              🗑️
-                            </button>
-                          </div>
-                        </td>
+                        {canEdit && (
+                          <td>
+                            <div className="bowtie-actions-cell" style={{ justifyContent: 'flex-end' }}>
+                              <button className="btn-icon-action" onClick={() => openBarrierModal('cause', b)}>
+                                ✏️ Edit
+                              </button>
+                              <button className="btn-icon-action danger" onClick={() => handleDeleteBarrier(b._id)}>
+                                🗑️
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -1440,9 +1595,11 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                 <button className="bowtie-nav-tab active">🛡️ Consequence Barriers</button>
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('rm-recommendations')}>📋 RM Recommendations</button>
               </div>
-              <button className="btn-bowtie-primary" onClick={() => openBarrierModal('consequence')}>
-                + Add Consequence Barrier
-              </button>
+              {canEdit && (
+                <button className="btn-bowtie-primary" onClick={() => openBarrierModal('consequence')}>
+                  + Add Consequence Barrier
+                </button>
+              )}
             </div>
 
             <div className="bowtie-table-card" style={{ margin: 0 }}>
@@ -1458,14 +1615,14 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                     <th>P</th>
                     <th>R</th>
                     <th>Recommendation</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
+                    {canEdit && <th style={{ textAlign: 'right' }}>Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {(selectedBowtie.barriers || []).filter(b => b.barrier_type === 'consequence').length === 0 ? (
                     <tr>
-                      <td colSpan="10" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
-                        No consequence barriers added yet. Click "+ Add Consequence Barrier" to add one.
+                      <td colSpan={canEdit ? '10' : '9'} style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                        No consequence barriers added yet.
                       </td>
                     </tr>
                   ) : (
@@ -1480,16 +1637,18 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                         <td>{b.p}</td>
                         <td><span className="bowtie-count-chip barrier">{b.r}</span></td>
                         <td>{b.recommendation || '-'}</td>
-                        <td>
-                          <div className="bowtie-actions-cell" style={{ justifyContent: 'flex-end' }}>
-                            <button className="btn-icon-action" onClick={() => openBarrierModal('consequence', b)}>
-                              ✏️ Edit
-                            </button>
-                            <button className="btn-icon-action danger" onClick={() => handleDeleteBarrier(b._id)}>
-                              🗑️
-                            </button>
-                          </div>
-                        </td>
+                        {canEdit && (
+                          <td>
+                            <div className="bowtie-actions-cell" style={{ justifyContent: 'flex-end' }}>
+                              <button className="btn-icon-action" onClick={() => openBarrierModal('consequence', b)}>
+                                ✏️ Edit
+                              </button>
+                              <button className="btn-icon-action danger" onClick={() => handleDeleteBarrier(b._id)}>
+                                🗑️
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -1509,9 +1668,11 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('consequence-barriers')}>🛡️ Consequence Barriers</button>
                 <button className="bowtie-nav-tab active">📋 RM Recommendations</button>
               </div>
-              <button className="btn-bowtie-success" onClick={handleSaveRecommendations}>
-                💾 Save Recommendations
-              </button>
+              {canEdit && (
+                <button className="btn-bowtie-success" onClick={handleSaveRecommendations}>
+                  💾 Save Recommendations
+                </button>
+              )}
             </div>
 
             <div className="bowtie-table-card" style={{ margin: 0 }}>
@@ -1550,6 +1711,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                             className="form-input-styled" 
                             style={{ margin: 0, padding: '6px 10px' }}
                             value={rec.action_by}
+                            disabled={!canEdit}
                             onChange={(e) => {
                               const val = e.target.value;
                               setRecommendationsList(prev => {
@@ -1566,6 +1728,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                             className="form-input-styled" 
                             style={{ margin: 0, padding: '6px 10px' }}
                             value={rec.target_completion}
+                            disabled={!canEdit}
                             onChange={(e) => {
                               const val = e.target.value;
                               setRecommendationsList(prev => {
@@ -1581,6 +1744,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                             className="form-select-styled"
                             style={{ margin: 0, padding: '6px 10px' }}
                             value={rec.status}
+                            disabled={!canEdit}
                             onChange={(e) => {
                               const val = e.target.value;
                               setRecommendationsList(prev => {
@@ -1601,6 +1765,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                             className="form-input-styled" 
                             style={{ margin: 0, padding: '6px 10px' }}
                             value={rec.remark}
+                            disabled={!canEdit}
                             placeholder="Add remark..."
                             onChange={(e) => {
                               const val = e.target.value;
@@ -1617,6 +1782,155 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {/* ---------------- MERGE BOWTIE MODAL ---------------- */}
+        {isMergeModalOpen && (
+          <div className="bowtie-modal-overlay" onClick={() => setIsMergeModalOpen(false)}>
+            <div className="bowtie-modal-content" style={{ width: '680px', maxHeight: '88vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
+              <h3 style={{ margin: '0 0 8px 0', color: '#1e3a8a', fontSize: '20px' }}>
+                🔗 Create Merged BowTie
+              </h3>
+              <p style={{ margin: '0 0 14px 0', fontSize: '13px', color: '#64748b' }}>
+                Combines multiple Threats (left) and Consequences (right) under one Top Event. Original single BowTies remain intact in the Hub.
+              </p>
+
+              <div style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
+                <button
+                  type="button"
+                  className={mergeMode === 'bowties' ? 'btn-bowtie-primary' : 'btn-bowtie-secondary'}
+                  onClick={() => setMergeMode('bowties')}
+                >
+                  Merge Selected BowTies ({selectedMergeIds.length})
+                </button>
+                <button
+                  type="button"
+                  className={mergeMode === 'pha' ? 'btn-bowtie-primary' : 'btn-bowtie-secondary'}
+                  onClick={() => setMergeMode('pha')}
+                >
+                  Merge PHA Scenarios ({selectedMergeScenarioIds.length})
+                </button>
+              </div>
+
+              {mergeMode === 'bowties' ? (
+                <div style={{ marginBottom: '14px', padding: '10px 12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', maxHeight: '160px', overflowY: 'auto' }}>
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginBottom: '6px' }}>
+                    Selected Source BowTies ({selectedMergeIds.length}):
+                  </div>
+                  {bowties.map(b => (
+                    <label key={b._id} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', padding: '3px 0', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={selectedMergeIds.includes(b._id)}
+                        onChange={() => toggleMergeSelection(b._id)}
+                      />
+                      <span><strong>{b.eventName}</strong> {b.section ? `(${b.section})` : ''}</span>
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ marginBottom: '14px', padding: '10px 12px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                  <input
+                    type="text"
+                    className="form-input-styled"
+                    placeholder="Filter PHA scenarios by node, deviation, cause, or consequence..."
+                    value={mergeScenarioSearch}
+                    onChange={(e) => setMergeScenarioSearch(e.target.value)}
+                    style={{ marginBottom: '8px' }}
+                  />
+                  <div style={{ maxHeight: '180px', overflowY: 'auto' }}>
+                    {studyScenarios
+                      .filter(sc => {
+                        if (!mergeScenarioSearch.trim()) return true;
+                        const q = mergeScenarioSearch.toLowerCase();
+                        return (
+                          (sc.nodeId?.description || '').toLowerCase().includes(q) ||
+                          (sc.deviationId?.deviationAuto || '').toLowerCase().includes(q) ||
+                          (sc.causeId?.description || '').toLowerCase().includes(q) ||
+                          (sc.consequencesImmediate || '').toLowerCase().includes(q) ||
+                          (sc.consequencesUltimate || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .map(sc => (
+                        <label key={sc._id} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12.5px', padding: '4px 0', cursor: 'pointer', borderBottom: '1px solid #edf2f7' }}>
+                          <input
+                            type="checkbox"
+                            checked={selectedMergeScenarioIds.includes(sc._id)}
+                            onChange={() => toggleMergeScenarioSelection(sc._id)}
+                            style={{ marginTop: '3px' }}
+                          />
+                          <span>
+                            <strong>{sc.deviationId?.deviationAuto || 'Deviation'}</strong>
+                            {' | Cause: '}{sc.causeId?.description || 'N/A'}
+                            {sc.consequencesImmediate ? ` | Top Event: ${sc.consequencesImmediate}` : ''}
+                            {sc.consequencesUltimate ? ` | Consequence: ${sc.consequencesUltimate}` : ''}
+                          </span>
+                        </label>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleCreateMergedBowtie}>
+                <label className="form-label-styled">Merged Top Event Name *</label>
+                <input
+                  type="text"
+                  className="form-input-styled"
+                  placeholder="e.g. Loss of Containment / Vessel Overpressure"
+                  value={mergeFormData.eventName}
+                  onChange={(e) => setMergeFormData(prev => ({ ...prev, eventName: e.target.value }))}
+                  required
+                />
+
+                <div className="form-row-2">
+                  <div>
+                    <label className="form-label-styled">Section / Unit</label>
+                    <input
+                      type="text"
+                      className="form-input-styled"
+                      value={mergeFormData.section}
+                      onChange={(e) => setMergeFormData(prev => ({ ...prev, section: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label-styled">Initial Risk Rating</label>
+                    <input
+                      type="number"
+                      className="form-input-styled"
+                      value={mergeFormData.riskRating}
+                      onChange={(e) => setMergeFormData(prev => ({ ...prev, riskRating: e.target.value }))}
+                    />
+                  </div>
+                </div>
+
+                <label className="form-label-styled">Hazard Description</label>
+                <textarea
+                  className="form-textarea-styled"
+                  rows="2"
+                  value={mergeFormData.hazardDescription}
+                  onChange={(e) => setMergeFormData(prev => ({ ...prev, hazardDescription: e.target.value }))}
+                />
+
+                <div className="bowtie-modal-footer">
+                  <button
+                    type="button"
+                    className="btn-bowtie-secondary"
+                    onClick={() => setIsMergeModalOpen(false)}
+                    disabled={isMerging}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn-bowtie-primary"
+                    disabled={isMerging}
+                  >
+                    {isMerging ? 'Merging...' : 'Create Merged BowTie'}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}

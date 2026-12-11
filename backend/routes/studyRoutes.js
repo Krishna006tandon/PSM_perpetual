@@ -3,40 +3,53 @@ const router = express.Router();
 const Study = require('../models/Study');
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
+const { requireStudyEditor, requireAdmin, isAdminRole } = require('../middleware/roleAuth');
+const {
+  exportStudyBackupData,
+  importStudyBackupData,
+  deleteStudyCascade
+} = require('../services/studyBackupService');
 
 // Apply auth middleware to all study routes
 router.use(auth);
+router.use((req, res, next) => (req.method === 'GET' ? next() : requireStudyEditor(req, res, next)));
+
+// Helper: build query for studies accessible to the authenticated user (supports cross-company TeamMember invites)
+async function buildAccessibleStudiesQuery(userId, companyCode) {
+  const User = require('../models/User');
+  const TeamMember = require('../models/TeamMember');
+
+  const user = await User.findById(userId);
+  const userRole = (user && user.role) ? user.role.toLowerCase() : '';
+  if (user && (userRole === 'admin' || userRole === 'superadmin' || userRole === 'owner')) {
+    return { companyCode };
+  }
+
+  const userEmail = (user && user.email) ? user.email.trim() : '';
+  if (!userEmail) return { companyCode, owner: '__none__' };
+
+  const escapedEmail = userEmail.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+  const memberships = await TeamMember.find({
+    email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') }
+  }).select('studyId');
+  const studyIds = memberships.map(m => m.studyId);
+
+  return {
+    $or: [
+      { _id: { $in: studyIds } },
+      { companyCode, owner: { $regex: new RegExp(`^${escapedEmail}$`, 'i') } }
+    ]
+  };
+}
 
 // GET recent studies
 router.get('/recent', async (req, res) => {
   try {
-    const User = require('../models/User');
-    const TeamMember = require('../models/TeamMember');
-    
-    const user = await User.findById(req.user.userId);
-    const userRole = (user && user.role) ? user.role.toLowerCase() : '';
     const fetchAll = req.query.all === 'true';
     const limit = fetchAll ? 0 : (parseInt(req.query.limit) || 10);
-    
-    let studies;
-    if (user && (userRole === 'admin' || userRole === 'superadmin' || userRole === 'owner')) {
-      const query = Study.find({ companyCode: req.user.companyCode }).sort({ lastAccessed: -1, updatedAt: -1 });
-      studies = limit > 0 ? await query.limit(limit) : await query;
-    } else {
-      const userEmail = user ? user.email : '';
-      const memberships = await TeamMember.find({ companyCode: req.user.companyCode, email: userEmail });
-      const studyIds = memberships.map(m => m.studyId);
-      
-      const query = Study.find({
-        companyCode: req.user.companyCode,
-        $or: [
-          { _id: { $in: studyIds } },
-          { owner: userEmail }
-        ]
-      }).sort({ lastAccessed: -1, updatedAt: -1 });
-      studies = limit > 0 ? await query.limit(limit) : await query;
-    }
-    
+    const filter = await buildAccessibleStudiesQuery(req.user.userId, req.user.companyCode);
+    const query = Study.find(filter).sort({ lastAccessed: -1, updatedAt: -1 });
+    const studies = limit > 0 ? await query.limit(limit) : await query;
     res.json(studies);
   } catch (err) {
     console.error('Error fetching studies:', err);
@@ -47,33 +60,10 @@ router.get('/recent', async (req, res) => {
 // GET all accessible studies (flat list with project info)
 router.get('/all', async (req, res) => {
   try {
-    const User = require('../models/User');
-    const TeamMember = require('../models/TeamMember');
-    
-    const user = await User.findById(req.user.userId);
-    const userRole = (user && user.role) ? user.role.toLowerCase() : '';
-    
-    let studies;
-    if (user && (userRole === 'admin' || userRole === 'superadmin' || userRole === 'owner')) {
-      studies = await Study.find({ companyCode: req.user.companyCode })
-        .select('_id studyName projectName clientName facility plantUnit phaType studyStatus lastAccessed updatedAt')
-        .sort({ projectName: 1, studyName: 1 });
-    } else {
-      const userEmail = user ? user.email : '';
-      const memberships = await TeamMember.find({ companyCode: req.user.companyCode, email: userEmail });
-      const studyIds = memberships.map(m => m.studyId);
-      
-      studies = await Study.find({
-        companyCode: req.user.companyCode,
-        $or: [
-          { _id: { $in: studyIds } },
-          { owner: userEmail }
-        ]
-      })
+    const filter = await buildAccessibleStudiesQuery(req.user.userId, req.user.companyCode);
+    const studies = await Study.find(filter)
       .select('_id studyName projectName clientName facility plantUnit phaType studyStatus lastAccessed updatedAt')
       .sort({ projectName: 1, studyName: 1 });
-    }
-    
     res.json(studies);
   } catch (err) {
     console.error('Error fetching all studies:', err);
@@ -84,33 +74,10 @@ router.get('/all', async (req, res) => {
 // GET /api/studies root fallback
 router.get('/', async (req, res) => {
   try {
-    const User = require('../models/User');
-    const TeamMember = require('../models/TeamMember');
-    
-    const user = await User.findById(req.user.userId);
-    const userRole = (user && user.role) ? user.role.toLowerCase() : '';
-    
-    let studies;
-    if (user && (userRole === 'admin' || userRole === 'superadmin' || userRole === 'owner')) {
-      studies = await Study.find({ companyCode: req.user.companyCode })
-        .select('_id studyName projectName clientName facility plantUnit phaType studyStatus lastAccessed updatedAt')
-        .sort({ projectName: 1, studyName: 1 });
-    } else {
-      const userEmail = user ? user.email : '';
-      const memberships = await TeamMember.find({ companyCode: req.user.companyCode, email: userEmail });
-      const studyIds = memberships.map(m => m.studyId);
-      
-      studies = await Study.find({
-        companyCode: req.user.companyCode,
-        $or: [
-          { _id: { $in: studyIds } },
-          { owner: userEmail }
-        ]
-      })
+    const filter = await buildAccessibleStudiesQuery(req.user.userId, req.user.companyCode);
+    const studies = await Study.find(filter)
       .select('_id studyName projectName clientName facility plantUnit phaType studyStatus lastAccessed updatedAt')
       .sort({ projectName: 1, studyName: 1 });
-    }
-    
     res.json(studies);
   } catch (err) {
     console.error('Error fetching all studies:', err);
@@ -147,6 +114,17 @@ router.post('/', async (req, res) => {
     res.status(201).json(savedStudy);
   } catch (err) {
     res.status(400).json({ message: err.message });
+  }
+});
+
+// POST import full study backup (Excel backup parsed payload) into current user's account
+router.post('/import-backup', requireAdmin, async (req, res) => {
+  try {
+    const result = await importStudyBackupData(req.body, req.user);
+    res.status(201).json(result);
+  } catch (err) {
+    console.error('Error importing study backup:', err);
+    res.status(400).json({ message: err.message || 'Failed to import study backup' });
   }
 });
 
@@ -423,6 +401,58 @@ router.post('/:id/revisions', async (req, res) => {
     res.json(inserted);
   } catch (err) {
     res.status(400).json({ message: err.message });
+  }
+});
+
+// GET complete study backup JSON (all modules, custom maps, BowTies, Risk Criteria, Columns)
+router.get('/:id/backup-export', requireAdmin, async (req, res) => {
+  try {
+    const zlib = require('zlib');
+    const payload = await exportStudyBackupData(req.params.id);
+    if (!payload) {
+      return res.status(404).json({ message: 'Study not found' });
+    }
+
+    const acceptEncoding = req.headers['accept-encoding'] || '';
+    if (acceptEncoding.includes('gzip')) {
+      const rawJson = Buffer.from(JSON.stringify(payload));
+      zlib.gzip(rawJson, (gzipErr, gzipped) => {
+        if (gzipErr) return res.json(payload);
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Content-Length', gzipped.length);
+        res.send(gzipped);
+      });
+    } else {
+      res.json(payload);
+    }
+  } catch (err) {
+    console.error('Error exporting study backup:', err);
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// DELETE a study and all associated records (Admin only)
+router.delete('/:id', requireAdmin, async (req, res) => {
+  try {
+    const study = await Study.findById(req.params.id).select('companyCode studyName');
+    if (!study) {
+      return res.status(404).json({ message: 'Study not found' });
+    }
+    const roleLower = String(req.user.role || '').trim().toLowerCase();
+    if (roleLower !== 'superadmin' && study.companyCode && req.user.companyCode && study.companyCode !== req.user.companyCode) {
+      return res.status(403).json({ message: 'Access denied: Cannot delete another organization study.' });
+    }
+
+    await deleteStudyCascade(req.params.id);
+    res.json({
+      success: true,
+      message: `Study "${study.studyName}" deleted successfully.`,
+      studyId: req.params.id
+    });
+  } catch (err) {
+    console.error('Error deleting study:', err);
+    res.status(500).json({ message: err.message });
   }
 });
 

@@ -517,6 +517,8 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
                             'Project Manager',
                             'Facilitator',
                             'Subject Matter Expert',
+                            'Action Owner',
+                            'External Consultant',
                             'Observer',
                             'Reviewer'
                           ].map(role => (

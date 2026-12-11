@@ -18,6 +18,8 @@ const ROLES = [
   'Project Manager',
   'Facilitator',
   'Subject Matter Expert',
+  'Action Owner',
+  'External Consultant',
   'Observer',
   'Reviewer'
 ];

@@ -3,10 +3,12 @@ const router = express.Router();
 const Node = require('../models/Node');
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
+const { requireStudyEditor } = require('../middleware/roleAuth');
 const { sortNodes } = require('../utils/nodeSortHelper');
 
 // Apply auth middleware
 router.use(auth);
+router.use((req, res, next) => (req.method === 'GET' ? next() : requireStudyEditor(req, res, next)));
 
 // PUT to reorder nodes in bulk (globally before :studyId param matcher)
 router.put('/reorder', async (req, res) => {

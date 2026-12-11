@@ -43,10 +43,21 @@ const bowTieSchema = new mongoose.Schema({
     default: '',
     index: true
   },
+  consequenceGroupIds: [{
+    type: String
+  }],
   isFromPha: {
     type: Boolean,
     default: false
   },
+  isMerged: {
+    type: Boolean,
+    default: false
+  },
+  mergedFromIds: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'BowTie'
+  }],
   defaultThreatName: {
     type: String,
     default: ''

@@ -2,8 +2,10 @@ const express = require('express');
 const router = express.Router();
 const RiskCriteria = require('../models/RiskCriteria');
 const auth = require('../middleware/auth');
+const { requireStudyEditor } = require('../middleware/roleAuth');
 
 router.use(auth);
+router.use((req, res, next) => (req.method === 'GET' ? next() : requireStudyEditor(req, res, next)));
 
 // Helper to generate default matrix if none exists
 const generateDefaultRiskCriteria = (studyId) => {

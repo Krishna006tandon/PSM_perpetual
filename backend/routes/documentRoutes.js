@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const StudyDocument = require('../models/StudyDocument');
 const auth = require('../middleware/auth');
+const { requireStudyEditor } = require('../middleware/roleAuth');
 
 // Configure multer for file uploads
 const storage = multer.diskStorage({
@@ -24,6 +25,7 @@ const upload = multer({ storage: storage });
 
 // Apply auth middleware
 router.use(auth);
+router.use((req, res, next) => (req.method === 'GET' ? next() : requireStudyEditor(req, res, next)));
 
 // GET all documents for a specific study
 router.get('/:studyId', async (req, res) => {

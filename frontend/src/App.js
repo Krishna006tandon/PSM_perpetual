@@ -132,10 +132,13 @@ function App() {
     return feats.includes(feat);
   };
 
-  // The RBAC lock: Only Admins, Scribes, and Project Managers can edit
-  const userRole = currentUser?.role?.toLowerCase() || '';
-  const canEditGlobal = ['admin', 'scribe', 'project manager'].includes(userRole);
+  // The RBAC lock: Only Admins, Scribes, and Project Managers can edit study data;
+  // Action Owner / External Consultant can view all tabs read-only and update Action Tracking status & comments.
+  const userRole = currentUser?.role?.trim().toLowerCase() || '';
+  const canEditGlobal = ['admin', 'superadmin', 'owner', 'scribe', 'project manager'].includes(userRole);
   const canEditPHA = canEditGlobal;
+  const isAdminUser = ['admin', 'superadmin', 'owner'].includes(userRole);
+  const isActionOwner = ['action owner', 'external consultant'].includes(userRole);
 
 
   useEffect(() => {
@@ -455,7 +458,10 @@ function App() {
         return (
           <ActionTrackingRegistry 
             study={activeStudy} 
-            canEdit={canEditGlobal} 
+            canEdit={canEditGlobal}
+            canUpdateActionStatus={canEditGlobal || isActionOwner}
+            isActionOwner={isActionOwner}
+            currentUser={currentUser}
             onBack={() => handleStudyNav('pha')}
             onNavigate={handleStudyNav}
             theme={theme}
@@ -499,7 +505,12 @@ function App() {
               Logout
             </button>
           </div>
-          <PHAStartMenu onStudyCreated={handleStudyOpened} onLogout={handleLogout} canEdit={canEditGlobal} />
+          <PHAStartMenu
+            onStudyCreated={handleStudyOpened}
+            onLogout={handleLogout}
+            canEdit={canEditGlobal}
+            isAdmin={isAdminUser}
+          />
         </div>
       );
     }

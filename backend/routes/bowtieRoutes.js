@@ -5,7 +5,12 @@ const Scenario = require('../models/Scenario');
 const Study = require('../models/Study');
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
-const { buildPhaBowtiePayload, syncBowTiesFromPHA } = require('../services/bowtieSyncService');
+const { requireStudyEditor } = require('../middleware/roleAuth');
+const {
+  buildPhaBowtiePayload,
+  syncBowTiesFromPHA,
+  buildMergedBowtiePayload
+} = require('../services/bowtieSyncService');
 
 // Helper to chunk barriers for Cytoscape mapping
 function formatGraphData(bowtie) {
@@ -113,6 +118,7 @@ function formatGraphData(bowtie) {
 
 // Apply auth middleware
 router.use(auth);
+router.use((req, res, next) => (req.method === 'GET' ? next() : requireStudyEditor(req, res, next)));
 
 // 1. GET all BowTie analyses for a specific study (syncs PHA-flagged BowTies first)
 router.get('/study/:studyId', checkStudyAccess, async (req, res) => {
@@ -144,6 +150,101 @@ router.post('/study/:studyId/sync-from-pha', checkStudyAccess, async (req, res) 
     res.json(bowties);
   } catch (err) {
     console.error('Error syncing bowties from PHA:', err);
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// 1c. POST merge multiple BowTies and/or PHA Scenarios into one combined BowTie (keeps originals as-is)
+router.post('/study/:studyId/merge', checkStudyAccess, async (req, res) => {
+  try {
+    const {
+      sourceBowtieIds = [],
+      scenarioIds = [],
+      eventName,
+      section,
+      hazardDescription,
+      riskRating
+    } = req.body || {};
+
+    if (!eventName || !String(eventName).trim()) {
+      return res.status(400).json({ message: 'Merged Top Event Name is required' });
+    }
+
+    const hasBowties = Array.isArray(sourceBowtieIds) && sourceBowtieIds.length > 0;
+    const hasScenarios = Array.isArray(scenarioIds) && scenarioIds.length > 0;
+    if (!hasBowties && !hasScenarios) {
+      return res.status(400).json({ message: 'Select at least 2 BowTies or PHA Scenarios to merge' });
+    }
+
+    const sourceBowties = hasBowties
+      ? await BowTie.find({ _id: { $in: sourceBowtieIds }, studyId: req.params.studyId })
+      : [];
+
+    const phaGroupPayloads = [];
+    if (hasScenarios) {
+      const selectedScenarios = await Scenario.find({
+        _id: { $in: scenarioIds },
+        studyId: req.params.studyId
+      })
+        .populate('nodeId', 'nodeNumber description')
+        .populate('causeId', 'description categoryType')
+        .populate('deviationId', 'deviationAuto parameter')
+        .sort({ order: 1, createdAt: 1 });
+
+      const consGroupIds = [...new Set(
+        selectedScenarios.map(s => (s.consequenceGroupId || '').trim()).filter(Boolean)
+      )];
+
+      let allGroupScenarios = [...selectedScenarios];
+      if (consGroupIds.length > 0) {
+        const extra = await Scenario.find({
+          studyId: req.params.studyId,
+          consequenceGroupId: { $in: consGroupIds }
+        })
+          .populate('nodeId', 'nodeNumber description')
+          .populate('causeId', 'description categoryType')
+          .populate('deviationId', 'deviationAuto parameter')
+          .sort({ order: 1, createdAt: 1 });
+
+        const byId = new Map();
+        [...selectedScenarios, ...extra].forEach(s => byId.set(String(s._id), s));
+        allGroupScenarios = Array.from(byId.values());
+      }
+
+      const groups = new Map();
+      for (const sc of allGroupScenarios) {
+        const key = (sc.consequenceGroupId && String(sc.consequenceGroupId).trim()) || String(sc._id);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(sc);
+      }
+
+      for (const [groupKey, groupScs] of groups.entries()) {
+        const built = buildPhaBowtiePayload(groupScs, eventName.trim());
+        if (built) {
+          built.consequenceGroupId = groupKey;
+          phaGroupPayloads.push(built);
+        }
+      }
+    }
+
+    const mergedPayload = buildMergedBowtiePayload({
+      sourceBowties,
+      phaGroupPayloads,
+      eventName,
+      section,
+      hazardDescription,
+      riskRating
+    });
+
+    const mergedDoc = new BowTie({
+      studyId: req.params.studyId,
+      ...mergedPayload
+    });
+
+    const saved = await mergedDoc.save();
+    res.status(201).json(saved);
+  } catch (err) {
+    console.error('Error merging bowties:', err);
     res.status(500).json({ message: err.message });
   }
 });

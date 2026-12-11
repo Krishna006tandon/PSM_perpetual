@@ -1,6 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
+import { getApiUrl } from '../utils/apiConfig';
+import {
+  downloadStudyExcelBackup,
+  isFullBackupWorkbook,
+  parseStudyBackupWorkbook
+} from '../utils/studyExcelBackup';
 import './PHAStartMenu.css';
+
+const API_BASE = getApiUrl();
 
 const PlusIcon = () => (
   <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#00a896' }}>
@@ -33,7 +41,7 @@ const FileIcon = () => (
   </svg>
 );
 
-const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit }) => {
+const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit, isAdmin }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [recentStudies, setRecentStudies] = useState([]);
@@ -48,6 +56,12 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit }) => {
     studyStatus: 'Planned'
   });
   const [isImporting, setIsImporting] = useState(false);
+  const [exportingStudyId, setExportingStudyId] = useState(null);
+  const [studyToDelete, setStudyToDelete] = useState(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const adminAllowed = Boolean(isAdmin) || ['admin', 'superadmin', 'owner'].includes(String(currentUser?.role || '').trim().toLowerCase());
 
   
   useEffect(() => {
@@ -58,7 +72,7 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit }) => {
     try {
       const token = localStorage.getItem('token');
       if (!token) return;
-      const res = await fetch('https://api.perpetualsolutions.co.in/api/auth/me', {
+      const res = await fetch(`${API_BASE}/api/auth/me`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
@@ -72,12 +86,13 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit }) => {
 
   useEffect(() => {
     fetchRecentStudies();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchRecentStudies = async () => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('https://api.perpetualsolutions.co.in/api/studies/recent', {
+      const response = await fetch(`${API_BASE}/api/studies/recent?all=true`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -100,7 +115,7 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit }) => {
   const handleCreateStudy = async () => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('https://api.perpetualsolutions.co.in/api/studies', {
+      const response = await fetch(`${API_BASE}/api/studies`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -126,6 +141,49 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit }) => {
     }
   };
 
+  const handleExportBackup = async (study) => {
+    setExportingStudyId(study._id);
+    try {
+      const token = localStorage.getItem('token');
+      await downloadStudyExcelBackup(study._id, study.studyName, token);
+    } catch (err) {
+      console.error('Backup export error:', err);
+      alert(err.message || 'Failed to download study Excel backup.');
+    } finally {
+      setExportingStudyId(null);
+    }
+  };
+
+  const handleConfirmDeleteStudy = async () => {
+    if (!studyToDelete) return;
+    if (deleteConfirmText.trim() !== String(studyToDelete.studyName || '').trim()) {
+      alert('Please type the exact study name to confirm deletion.');
+      return;
+    }
+
+    setIsDeleting(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/api/studies/${studyToDelete._id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.message || 'Failed to delete study.');
+        return;
+      }
+      setRecentStudies(prev => prev.filter(s => s._id !== studyToDelete._id));
+      setStudyToDelete(null);
+      setDeleteConfirmText('');
+    } catch (err) {
+      console.error('Delete study error:', err);
+      alert('Failed to delete study.');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   const handleFileUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -134,14 +192,43 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit }) => {
     try {
       const data = await file.arrayBuffer();
       const workbook = XLSX.read(data, { type: 'array' });
+      const token = localStorage.getItem('token');
+      const baseUrl = API_BASE;
+
+      // Full multi-sheet study backup restore (cross-account portable)
+      if (isFullBackupWorkbook(workbook)) {
+        if (!adminAllowed) {
+          alert('Only Admin accounts can import a full Study Backup.');
+          return;
+        }
+        const backupPayload = parseStudyBackupWorkbook(workbook);
+        const importRes = await fetch(`${baseUrl}/api/studies/import-backup`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify(backupPayload)
+        });
+        const importData = await importRes.json().catch(() => ({}));
+        if (!importRes.ok) {
+          throw new Error(importData.message || 'Failed to import study backup.');
+        }
+
+        const c = importData.counts || {};
+        alert(
+          `Study backup restored successfully!\nNodes: ${c.nodes || 0}, Deviations: ${c.deviations || 0}, Causes: ${c.causes || 0}, Scenarios: ${c.scenarios || 0}, BowTies: ${c.bowties || 0}`
+        );
+        await fetchRecentStudies();
+        if (onStudyCreated && importData.study) {
+          onStudyCreated(importData.study);
+        }
+        return;
+      }
+
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
       console.log("DEBUG: Parsed rows from file:", rows);
-
-      const token = localStorage.getItem('token');
-      
-      // Use REACT_APP_API_URL for local/deployed switching
-      const baseUrl = process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in';
 
       // 1. Create a new Study using the file name
       const fileNameStr = file.name.replace(/\.[^/.]+$/, "");
@@ -311,22 +398,30 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit }) => {
             </button>
           )}
 
-          <button className="pha-action-card" onClick={() => document.getElementById('dashboard-file-upload').click()}>
-            <div className="pha-action-icon-wrapper open-icon">
-              <FolderIcon />
-            </div>
-            <div className="pha-action-text">
-              <h2>OPEN LOCAL FILE</h2>
-              <p>Load study from disk</p>
-            </div>
-          </button>
-          <input 
-            id="dashboard-file-upload" 
-            type="file" 
-            accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" 
-            style={{display: 'none'}} 
-            onChange={handleFileUpload} 
-          />
+          {(canEdit || adminAllowed) && (
+            <>
+              <button
+                className="pha-action-card"
+                disabled={isImporting}
+                onClick={() => document.getElementById('dashboard-file-upload').click()}
+              >
+                <div className="pha-action-icon-wrapper open-icon">
+                  <FolderIcon />
+                </div>
+                <div className="pha-action-text">
+                  <h2>{isImporting ? 'IMPORTING...' : 'IMPORT BACKUP / FILE'}</h2>
+                  <p>Upload Excel study backup (.xlsx) or sheet</p>
+                </div>
+              </button>
+              <input 
+                id="dashboard-file-upload" 
+                type="file" 
+                accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" 
+                style={{display: 'none'}} 
+                onChange={handleFileUpload} 
+              />
+            </>
+          )}
         </div>
 
         <div className="pha-recent-studies">
@@ -348,7 +443,51 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit }) => {
                     <h4>{study.studyName}</h4>
                     <p>{study.phaType} • {new Date(study.lastAccessed).toLocaleDateString()}</p>
                   </div>
-                  <button className="open-study-btn" onClick={() => onStudyCreated(study)}>OPEN</button>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    {adminAllowed && (
+                      <button
+                        type="button"
+                        onClick={() => handleExportBackup(study)}
+                        disabled={exportingStudyId === study._id}
+                        title="Download full study Excel backup (.xlsx)"
+                        style={{
+                          padding: '6px 12px',
+                          backgroundColor: '#ecfdf5',
+                          color: '#047857',
+                          border: '1px solid #a7f3d0',
+                          borderRadius: '6px',
+                          fontWeight: 700,
+                          fontSize: '12px',
+                          cursor: exportingStudyId === study._id ? 'wait' : 'pointer'
+                        }}
+                      >
+                        {exportingStudyId === study._id ? '⏳ Exporting...' : '📥 Excel Backup'}
+                      </button>
+                    )}
+                    <button className="open-study-btn" onClick={() => onStudyCreated(study)}>OPEN</button>
+                    {adminAllowed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudyToDelete(study);
+                          setDeleteConfirmText('');
+                        }}
+                        title="Delete study permanently"
+                        style={{
+                          padding: '6px 10px',
+                          backgroundColor: '#fef2f2',
+                          color: '#dc2626',
+                          border: '1px solid #fecaca',
+                          borderRadius: '6px',
+                          fontWeight: 700,
+                          fontSize: '12px',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        🗑️
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -413,6 +552,52 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit }) => {
             <div className="modal-footer">
               <button className="btn-cancel" onClick={() => setIsModalOpen(false)}>CANCEL</button>
               <button className="btn-create" onClick={handleCreateStudy}>CREATE</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Study Confirmation Modal */}
+      {studyToDelete && (
+        <div className="modal-overlay">
+          <div className="modal-content" style={{ maxWidth: '460px' }}>
+            <div className="modal-header">
+              <h2 style={{ color: '#dc2626' }}>Delete Study Permanently</h2>
+              <button className="modal-close" onClick={() => setStudyToDelete(null)}>&times;</button>
+            </div>
+            <div className="modal-body">
+              <p style={{ fontSize: '13.5px', color: '#334155', lineHeight: 1.5, marginBottom: '12px' }}>
+                This will permanently delete <strong>{studyToDelete.studyName}</strong> along with all Nodes, Deviations, Causes, PHA/LOPA Scenarios, BowTies, Team Members, Documents, and Risk Criteria.
+              </p>
+              <p style={{ fontSize: '12.5px', color: '#64748b', marginBottom: '8px' }}>
+                Type <strong>{studyToDelete.studyName}</strong> below to confirm (tip: download an Excel Backup first):
+              </p>
+              <input
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder={studyToDelete.studyName}
+                style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+              />
+            </div>
+            <div className="modal-footer">
+              <button className="btn-cancel" onClick={() => setStudyToDelete(null)} disabled={isDeleting}>CANCEL</button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteStudy}
+                disabled={isDeleting || deleteConfirmText.trim() !== String(studyToDelete.studyName || '').trim()}
+                style={{
+                  padding: '10px 20px',
+                  backgroundColor: deleteConfirmText.trim() === String(studyToDelete.studyName || '').trim() ? '#dc2626' : '#fca5a5',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  fontWeight: 700,
+                  cursor: isDeleting ? 'wait' : 'pointer'
+                }}
+              >
+                {isDeleting ? 'DELETING...' : 'DELETE STUDY'}
+              </button>
             </div>
           </div>
         </div>

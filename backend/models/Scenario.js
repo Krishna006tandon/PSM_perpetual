@@ -48,6 +48,19 @@ const scenarioSchema = new mongoose.Schema({
   riskData: { type: Map, of: String, default: {} },
   checklistData: { type: Map, of: String, default: {} },
   actionTrackingData: { type: Map, of: String, default: {} },
+
+  // Audit history for Action Tracking status, remarks, assignment, and due date updates
+  actionHistory: [{
+    field: { type: String, required: true },
+    oldValue: { type: String, default: '' },
+    newValue: { type: String, default: '' },
+    comment: { type: String, default: '' },
+    updatedByUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    updatedByName: { type: String, default: '' },
+    updatedByEmail: { type: String, default: '' },
+    updatedByRole: { type: String, default: '' },
+    updatedAt: { type: Date, default: Date.now }
+  }],
   
   // LOPA specific fields (Mixed to support numeric/string SIL like '<1', scientific notation tolerances, and custom LOPA columns)
   lopaData: { type: mongoose.Schema.Types.Mixed, default: {} },

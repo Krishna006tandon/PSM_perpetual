@@ -157,6 +157,12 @@ router.post('/heartbeat', async (req, res) => {
 const nodemailer = require('nodemailer');
 const crypto_rand = require('crypto');
 
+const {
+  resolvePackageBaseAmount,
+  validateAndCalculateCoupon,
+  redeemCouponAtomic,
+} = require('../services/couponService');
+
 router.post('/register-with-payment', async (req, res) => {
   try {
     const { 
@@ -169,6 +175,7 @@ router.post('/register-with-payment', async (req, res) => {
       packageId, 
       billingType,
       selectedFeatures,
+      couponCode,
       razorpay_order_id, 
       razorpay_payment_id, 
       razorpay_signature 
@@ -178,29 +185,17 @@ router.post('/register-with-payment', async (req, res) => {
       return res.status(400).json({ error: 'Email and package are required' });
     }
 
-    // 1. Verify Payment Signature
-    const crypto = require('crypto');
-    const RAZORPAY_SECRET = process.env.RAZORPAY_KEY_SECRET || 'dummy_key_secret';
-    
-    // If it's a real key, verify signature
-    if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_ID !== 'dummy_key_id') {
-      const shasum = crypto.createHmac('sha256', RAZORPAY_SECRET);
-      shasum.update(razorpay_order_id + "|" + razorpay_payment_id);
-      const digest = shasum.digest('hex');
-      
-      if (digest !== razorpay_signature) {
-         return res.status(400).json({ error: 'Payment verification failed' });
-      }
-    }
-
-    // 2. Check if user exists
+    // 1. Check if user exists before payment verification or coupon redemption
     let user = await User.findOne({ email });
     if (user) {
       return res.status(400).json({ error: 'User already exists. Please login instead.' });
     }
 
-    // Retrieve package details
+    // 2. Retrieve package details & compute authoritative base price
     const pkg = await SubscriptionPackage.findById(packageId);
+    if (!pkg) {
+      return res.status(404).json({ error: 'Subscription package not found' });
+    }
 
     // Determine features to unlock
     let featuresToUnlock = ['PHA', 'MOC', 'LOPA', 'BOWTIE'];
@@ -210,13 +205,43 @@ router.post('/register-with-payment', async (req, res) => {
       featuresToUnlock = pkg.features;
     }
 
-    // Determine billing type and price
     const finalBillingType = billingType || (pkg?.billingCycle === 'One-time' ? 'One-time' : 'Annual');
-    let paymentAmount = 0;
-    if (finalBillingType === 'One-time') {
-      paymentAmount = (pkg && pkg.oneTimePrice) ? pkg.oneTimePrice : (pkg ? pkg.price : 0);
-    } else {
-      paymentAmount = (pkg && pkg.annualPrice) ? pkg.annualPrice : (pkg ? pkg.price : 0);
+    const originalAmount = resolvePackageBaseAmount(pkg, finalBillingType);
+    let paymentAmount = originalAmount;
+    let discountAmount = 0;
+    let validatedCoupon = null;
+
+    if (couponCode && String(couponCode).trim()) {
+      const couponCheck = await validateAndCalculateCoupon({
+        code: couponCode,
+        packageId,
+        billingType: finalBillingType,
+        amount: originalAmount,
+        email,
+      });
+      if (!couponCheck.valid) {
+        return res.status(couponCheck.status || 400).json({ error: couponCheck.error });
+      }
+      validatedCoupon = couponCheck.coupon;
+      discountAmount = couponCheck.discountAmount;
+      paymentAmount = couponCheck.finalAmount;
+    }
+
+    // 3. Verify Payment Signature when payable amount > 0
+    const crypto = require('crypto');
+    const RAZORPAY_SECRET = process.env.RAZORPAY_KEY_SECRET || 'dummy_key_secret';
+
+    if (paymentAmount > 0 && process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_ID !== 'dummy_key_id') {
+      if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+        return res.status(400).json({ error: 'Incomplete payment verification details' });
+      }
+      const shasum = crypto.createHmac('sha256', RAZORPAY_SECRET);
+      shasum.update(razorpay_order_id + "|" + razorpay_payment_id);
+      const digest = shasum.digest('hex');
+
+      if (digest !== razorpay_signature) {
+         return res.status(400).json({ error: 'Payment verification failed' });
+      }
     }
 
     // Generate a random 8 character password
@@ -228,6 +253,20 @@ router.post('/register-with-payment', async (req, res) => {
 
     // Create user as Admin (since they just bought a package)
     const companyCode = Math.floor(10000 + Math.random() * 90000).toString();
+
+    if (validatedCoupon) {
+      const redeemed = await redeemCouponAtomic(validatedCoupon._id, {
+        email,
+        companyCode,
+        packageId,
+        originalAmount,
+        discountAmount,
+        finalAmount: paymentAmount,
+      });
+      if (!redeemed) {
+        return res.status(400).json({ error: 'Coupon could not be redeemed (usage limit reached or already used).' });
+      }
+    }
 
     user = new User({
       companyCode,
@@ -287,9 +326,12 @@ The Perpetual Team`
     // Save transaction for revenue analytics
     const transaction = new Transaction({
       companyCode: user.companyCode,
-      orderId: razorpay_order_id || 'dummy_order_id',
-      paymentId: razorpay_payment_id || 'dummy_payment_id',
+      orderId: paymentAmount === 0 ? `free_order_${Date.now()}` : (razorpay_order_id || 'dummy_order_id'),
+      paymentId: paymentAmount === 0 ? `coupon_${validatedCoupon ? validatedCoupon.code : 'FREE'}` : (razorpay_payment_id || 'dummy_payment_id'),
       amount: paymentAmount,
+      originalAmount,
+      discountAmount,
+      couponCode: validatedCoupon ? validatedCoupon.code : null,
       packageId: packageId,
       status: 'Success'
     });

@@ -26,6 +26,12 @@ const Auth = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
+  // Coupon States
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState(null);
+  const [couponError, setCouponError] = useState('');
+  const [couponLoading, setCouponLoading] = useState(false);
+
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   
@@ -72,6 +78,58 @@ const Auth = ({
       setAuthMode('CHECKOUT');
     }
   }, [isCheckoutRegistration, isTrialRegistration]);
+
+  useEffect(() => {
+    setAppliedCoupon(null);
+    setCouponError('');
+  }, [selectedPackage?._id, selectedPackage?.chosenBilling]);
+
+  const handleApplyCoupon = async () => {
+    if (!selectedPackage) return;
+    const code = couponInput.trim().toUpperCase();
+    if (!code) {
+      setCouponError('Please enter a coupon code.');
+      return;
+    }
+    setCouponLoading(true);
+    setCouponError('');
+    try {
+      const res = await fetch(`${API_URL}/api/payments/validate-coupon`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          packageId: selectedPackage._id,
+          billingType: selectedPackage.chosenBilling || selectedPackage.billingCycle || 'Annual',
+          amount: selectedPackage.price,
+          email
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.valid) {
+        setAppliedCoupon(null);
+        setCouponError(data.error || 'Invalid coupon code.');
+      } else {
+        setAppliedCoupon(data);
+        setCouponInput(data.coupon.code);
+      }
+    } catch (err) {
+      setAppliedCoupon(null);
+      setCouponError('Unable to validate coupon right now.');
+    } finally {
+      setCouponLoading(false);
+    }
+  };
+
+  const handleRemoveCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponInput('');
+    setCouponError('');
+  };
+
+  const payableAmount = appliedCoupon
+    ? appliedCoupon.finalAmount
+    : Number(selectedPackage?.price || 0);
 
   const handleForgotSendLink = async (e) => {
     e.preventDefault();
@@ -162,15 +220,34 @@ const Auth = ({
         onAuthSuccess(data.token);
 
       } else if (authMode === 'CHECKOUT' && selectedPackage) {
-        // FLOW: REGISTRATION WITH PURCHASE
+        // FLOW: REGISTRATION WITH PURCHASE (WITH OPTIONAL COUPON)
+        const billingType = selectedPackage.chosenBilling || selectedPackage.billingCycle || 'Annual';
+        const activeCouponCode = appliedCoupon?.coupon?.code || undefined;
+
         const orderRes = await fetch(`${API_URL}/api/payments/create-order`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ amount: selectedPackage.price, currency: 'INR' })
+          body: JSON.stringify({
+            amount: selectedPackage.price,
+            currency: 'INR',
+            packageId: selectedPackage._id,
+            billingType,
+            couponCode: activeCouponCode,
+            email
+          })
         });
         const orderData = await orderRes.json();
+        if (!orderRes.ok) throw new Error(orderData.error || 'Failed to initiate order');
 
-        const paymentResponse = await initiateRazorpayPayment(orderData);
+        let paymentResponse = {
+          razorpay_order_id: orderData.id,
+          razorpay_payment_id: 'coupon_free',
+          razorpay_signature: ''
+        };
+
+        if (!orderData.freeOrder && orderData.amount > 0) {
+          paymentResponse = await initiateRazorpayPayment(orderData);
+        }
         
         const registerRes = await fetch(`${API_URL}/api/auth/register-with-payment`, {
           method: 'POST',
@@ -183,8 +260,9 @@ const Auth = ({
             contact,
             numberOfUsers: Number(numberOfUsers) || 1,
             packageId: selectedPackage._id,
-            billingType: selectedPackage.chosenBilling || selectedPackage.billingCycle || 'Annual',
+            billingType,
             selectedFeatures: Array.isArray(selectedPackage.features) ? selectedPackage.features : ['PHA', 'MOC', 'LOPA', 'BOWTIE'],
+            couponCode: activeCouponCode,
             razorpay_order_id: paymentResponse.razorpay_order_id,
             razorpay_payment_id: paymentResponse.razorpay_payment_id,
             razorpay_signature: paymentResponse.razorpay_signature
@@ -194,7 +272,11 @@ const Auth = ({
         const data = await registerRes.json();
         if (!registerRes.ok) throw new Error(data.error || 'Registration failed');
         
-        alert("Payment successful! Your password has been emailed to you.");
+        alert(
+          orderData.freeOrder
+            ? "Coupon applied & account activated! Your password has been emailed to you."
+            : "Payment successful! Your password has been emailed to you."
+        );
         localStorage.setItem('token', data.token);
         if (data.user?.features) {
           localStorage.setItem('userFeatures', JSON.stringify(data.user.features));
@@ -392,13 +474,87 @@ const Auth = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', background: 'rgba(59,130,246,0.05)', padding: '16px', borderRadius: '10px', border: '1px solid var(--primary-main)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ color: 'var(--text-primary)', fontSize: '1rem', fontWeight: '800' }}>{selectedPackage.name}</span>
-                <span style={{ color: 'var(--primary-main)', fontSize: '1.1rem', fontWeight: '800' }}>
-                  ₹{(selectedPackage.price).toLocaleString('en-IN')}
+                <span style={{
+                  color: appliedCoupon ? 'var(--text-secondary)' : 'var(--primary-main)',
+                  fontSize: appliedCoupon ? '0.9rem' : '1.1rem',
+                  fontWeight: '800',
+                  textDecoration: appliedCoupon ? 'line-through' : 'none'
+                }}>
+                  ₹{Number(selectedPackage.price || 0).toLocaleString('en-IN')}
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
                 <span>Payment Plan:</span>
                 <strong style={{ color: 'var(--text-primary)' }}>{selectedPackage.chosenBilling || selectedPackage.billingCycle || 'Annual'}</strong>
+              </div>
+
+              {/* Coupon Input Row */}
+              <div style={{ marginTop: '6px', paddingTop: '10px', borderTop: '1px dashed var(--divider)' }}>
+                {appliedCoupon ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.35)', padding: '8px 10px', borderRadius: '8px' }}>
+                      <div style={{ fontSize: '0.82rem', fontWeight: '700', color: '#059669' }}>
+                        🏷️ {appliedCoupon.coupon.code} applied (
+                        {appliedCoupon.coupon.discountType === 'percentage'
+                          ? `${appliedCoupon.coupon.discountValue}% off`
+                          : `₹${Number(appliedCoupon.coupon.discountValue).toLocaleString('en-IN')} off`})
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRemoveCoupon}
+                        style={{ background: 'transparent', border: 'none', color: '#dc2626', fontWeight: '700', cursor: 'pointer', fontSize: '0.8rem' }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: '#059669', fontWeight: '700' }}>
+                      <span>Coupon Discount:</span>
+                      <span>- ₹{Number(appliedCoupon.discountAmount || 0).toLocaleString('en-IN')}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '1.05rem', fontWeight: '800', color: 'var(--primary-main)', paddingTop: '4px' }}>
+                      <span>Final Payable:</span>
+                      <span>{payableAmount === 0 ? 'FREE (₹0)' : `₹${payableAmount.toLocaleString('en-IN')}`}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <input
+                        type="text"
+                        placeholder="Have a coupon code?"
+                        value={couponInput}
+                        onChange={(e) => {
+                          setCouponInput(e.target.value.toUpperCase());
+                          if (couponError) setCouponError('');
+                        }}
+                        style={{ ...inputStyle, flex: 1, padding: '10px 12px', fontSize: '0.88rem', textTransform: 'uppercase' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={couponLoading || !couponInput.trim()}
+                        onClick={handleApplyCoupon}
+                        style={{
+                          padding: '10px 16px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--primary-main)',
+                          background: 'transparent',
+                          color: 'var(--primary-main)',
+                          fontWeight: '700',
+                          fontSize: '0.88rem',
+                          cursor: couponLoading || !couponInput.trim() ? 'not-allowed' : 'pointer',
+                          opacity: couponLoading || !couponInput.trim() ? 0.6 : 1
+                        }}
+                      >
+                        {couponLoading ? 'Checking...' : 'Apply'}
+                      </button>
+                    </div>
+                    {couponError && (
+                      <div style={{ fontSize: '0.8rem', color: '#dc2626', fontWeight: '600' }}>
+                        {couponError}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -407,7 +563,11 @@ const Auth = ({
               disabled={loading}
               style={{ width: '100%', padding: '16px', backgroundColor: 'var(--primary-main)', color: '#ffffff', border: 'none', borderRadius: '8px', fontSize: '1.1rem', fontWeight: '700', cursor: loading ? 'not-allowed' : 'pointer', boxShadow: 'var(--shadow-md)', transition: 'background-color 0.2s ease', opacity: loading ? 0.7 : 1 }}
             >
-              {loading ? 'Processing...' : `Pay ₹${(selectedPackage.price).toLocaleString('en-IN')} & Checkout`}
+              {loading
+                ? 'Processing...'
+                : payableAmount === 0
+                  ? 'Activate Account (₹0 Free)'
+                  : `Pay ₹${payableAmount.toLocaleString('en-IN')} & Checkout`}
             </button>
             
             <p style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '6px', lineHeight: '1.4' }}>

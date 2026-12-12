@@ -7,6 +7,7 @@ const TeamMember = require('../models/TeamMember');
 const SubscriptionPackage = require('../models/SubscriptionPackage');
 const Transaction = require('../models/Transaction');
 const PlatformSettings = require('../models/PlatformSettings');
+const Coupon = require('../models/Coupon');
 
 // Middleware to enforce SuperAdmin access
 const requireSuperAdmin = async (req, res, next) => {
@@ -627,6 +628,141 @@ router.delete('/demo-requests/:id', async (req, res) => {
   try {
     await DemoRequest.findByIdAndDelete(req.params.id);
     res.json({ success: true, message: 'Demo request deleted successfully' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ================= COUPON MANAGEMENT ROUTES =================
+
+function buildCouponPayload(body, isUpdate = false) {
+  const payload = {};
+
+  if (body.code !== undefined) {
+    const cleanCode = String(body.code).trim().toUpperCase();
+    if (!cleanCode) throw new Error('Coupon code cannot be empty');
+    payload.code = cleanCode;
+  } else if (!isUpdate) {
+    throw new Error('Coupon code is required');
+  }
+
+  if (body.description !== undefined) payload.description = String(body.description || '').trim();
+
+  if (body.discountType !== undefined) {
+    if (!['percentage', 'fixed'].includes(body.discountType)) {
+      throw new Error('Discount type must be percentage or fixed');
+    }
+    payload.discountType = body.discountType;
+  }
+
+  if (body.discountValue !== undefined) {
+    const val = Number(body.discountValue);
+    if (Number.isNaN(val) || val <= 0) {
+      throw new Error('Discount value must be greater than 0');
+    }
+    const effectiveType = payload.discountType || body.discountType || 'percentage';
+    if (effectiveType === 'percentage' && val > 100) {
+      throw new Error('Percentage discount cannot exceed 100%');
+    }
+    payload.discountValue = val;
+  } else if (!isUpdate) {
+    throw new Error('Discount value is required');
+  }
+
+  if (body.maxDiscountAmount !== undefined) {
+    payload.maxDiscountAmount = body.maxDiscountAmount === '' || body.maxDiscountAmount === null
+      ? null
+      : Math.max(0, Number(body.maxDiscountAmount));
+  }
+
+  if (body.minOrderAmount !== undefined) {
+    payload.minOrderAmount = body.minOrderAmount === '' || body.minOrderAmount === null
+      ? 0
+      : Math.max(0, Number(body.minOrderAmount));
+  }
+
+  if (body.validFrom !== undefined) {
+    payload.validFrom = body.validFrom ? new Date(body.validFrom) : null;
+  }
+  if (body.validUntil !== undefined) {
+    if (!body.validUntil) {
+      payload.validUntil = null;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(String(body.validUntil).trim())) {
+      payload.validUntil = new Date(`${String(body.validUntil).trim()}T23:59:59.999Z`);
+    } else {
+      payload.validUntil = new Date(body.validUntil);
+    }
+  }
+  if (payload.validFrom && payload.validUntil && payload.validUntil < payload.validFrom) {
+    throw new Error('Expiry date cannot be earlier than valid-from date');
+  }
+
+  if (body.maxUses !== undefined) {
+    payload.maxUses = body.maxUses === '' || body.maxUses === null
+      ? null
+      : Math.max(1, parseInt(body.maxUses, 10));
+  }
+
+  if (body.onePerUser !== undefined) payload.onePerUser = Boolean(body.onePerUser);
+  if (body.isActive !== undefined) payload.isActive = Boolean(body.isActive);
+  if (Array.isArray(body.applicablePackages)) {
+    payload.applicablePackages = body.applicablePackages.filter(Boolean);
+  }
+
+  return payload;
+}
+
+router.get('/coupons', async (req, res) => {
+  try {
+    const coupons = await Coupon.find()
+      .populate('applicablePackages', 'name')
+      .sort({ createdAt: -1 });
+    res.json(coupons);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/coupons', async (req, res) => {
+  try {
+    const payload = buildCouponPayload(req.body, false);
+    const existing = await Coupon.findOne({ code: payload.code });
+    if (existing) {
+      return res.status(409).json({ error: `Coupon code "${payload.code}" already exists.` });
+    }
+    const created = await Coupon.create(payload);
+    const populated = await Coupon.findById(created._id).populate('applicablePackages', 'name');
+    res.status(201).json(populated);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.put('/coupons/:id', async (req, res) => {
+  try {
+    const payload = buildCouponPayload(req.body, true);
+    if (payload.code) {
+      const duplicate = await Coupon.findOne({ code: payload.code, _id: { $ne: req.params.id } });
+      if (duplicate) {
+        return res.status(409).json({ error: `Coupon code "${payload.code}" already exists.` });
+      }
+    }
+    const updated = await Coupon.findByIdAndUpdate(req.params.id, payload, {
+      new: true,
+      runValidators: true,
+    }).populate('applicablePackages', 'name');
+    if (!updated) return res.status(404).json({ error: 'Coupon not found' });
+    res.json(updated);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.delete('/coupons/:id', async (req, res) => {
+  try {
+    const deleted = await Coupon.findByIdAndDelete(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'Coupon not found' });
+    res.json({ success: true, message: 'Coupon deleted successfully' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

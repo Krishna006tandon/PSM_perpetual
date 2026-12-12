@@ -78,6 +78,26 @@ const PlatformOwnerDashboard = ({ onLogout }) => {
   const [activityTab, setActivityTab] = useState('studies');
   const [activitySearch, setActivitySearch] = useState('');
 
+  // Coupon Management States
+  const [coupons, setCoupons] = useState([]);
+  const [couponsLoading, setCouponsLoading] = useState(false);
+  const [couponModalOpen, setCouponModalOpen] = useState(false);
+  const [editingCouponId, setEditingCouponId] = useState(null);
+  const [couponForm, setCouponForm] = useState({
+    code: '',
+    description: '',
+    discountType: 'percentage',
+    discountValue: 10,
+    maxDiscountAmount: '',
+    minOrderAmount: '',
+    validFrom: '',
+    validUntil: '',
+    maxUses: '',
+    onePerUser: false,
+    applicablePackages: [],
+    isActive: true,
+  });
+
   const availableFeatures = ['PHA', 'MOC', 'LOPA', 'BOWTIE', 'INCIDENT'];
 
   const getFeatureLabel = (f) => {
@@ -100,6 +120,7 @@ const PlatformOwnerDashboard = ({ onLogout }) => {
     fetchDemoRequests();
     fetchTicketStats();
     fetchTickets();
+    fetchCoupons();
   }, []);
 
   const fetchDemoRequests = async () => {
@@ -437,6 +458,131 @@ const PlatformOwnerDashboard = ({ onLogout }) => {
       });
       if (res.ok) setPackages(await res.json());
     } catch (e) { console.error(e); }
+  };
+
+  const fetchCoupons = async () => {
+    try {
+      setCouponsLoading(true);
+      const res = await fetch(`${API_URL}/api/admin/coupons`, {
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+      });
+      if (res.ok) setCoupons(await res.json());
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setCouponsLoading(false);
+    }
+  };
+
+  const openCreateCouponModal = () => {
+    setEditingCouponId(null);
+    setCouponForm({
+      code: '',
+      description: '',
+      discountType: 'percentage',
+      discountValue: 10,
+      maxDiscountAmount: '',
+      minOrderAmount: '',
+      validFrom: '',
+      validUntil: '',
+      maxUses: '',
+      onePerUser: false,
+      applicablePackages: [],
+      isActive: true,
+    });
+    setCouponModalOpen(true);
+  };
+
+  const openEditCouponModal = (c) => {
+    setEditingCouponId(c._id);
+    setCouponForm({
+      code: c.code || '',
+      description: c.description || '',
+      discountType: c.discountType || 'percentage',
+      discountValue: c.discountValue ?? 10,
+      maxDiscountAmount: c.maxDiscountAmount ?? '',
+      minOrderAmount: c.minOrderAmount ?? '',
+      validFrom: c.validFrom ? String(c.validFrom).slice(0, 10) : '',
+      validUntil: c.validUntil ? String(c.validUntil).slice(0, 10) : '',
+      maxUses: c.maxUses ?? '',
+      onePerUser: Boolean(c.onePerUser),
+      applicablePackages: Array.isArray(c.applicablePackages)
+        ? c.applicablePackages.map(p => (typeof p === 'object' ? p._id : p))
+        : [],
+      isActive: c.isActive !== false,
+    });
+    setCouponModalOpen(true);
+  };
+
+  const handleSaveCoupon = async (e) => {
+    e.preventDefault();
+    try {
+      const url = editingCouponId
+        ? `${API_URL}/api/admin/coupons/${editingCouponId}`
+        : `${API_URL}/api/admin/coupons`;
+      const method = editingCouponId ? 'PUT' : 'POST';
+
+      const res = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('token')}`
+        },
+        body: JSON.stringify(couponForm)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Failed to save coupon');
+        return;
+      }
+      setCouponModalOpen(false);
+      setEditingCouponId(null);
+      fetchCoupons();
+    } catch (err) {
+      console.error(err);
+      alert('Network error while saving coupon');
+    }
+  };
+
+  const handleToggleCouponActive = async (coupon) => {
+    try {
+      const res = await fetch(`${API_URL}/api/admin/coupons/${coupon._id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('token')}`
+        },
+        body: JSON.stringify({ isActive: !coupon.isActive })
+      });
+      if (res.ok) fetchCoupons();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteCoupon = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this coupon?')) return;
+    try {
+      const res = await fetch(`${API_URL}/api/admin/coupons/${id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+      });
+      if (res.ok) fetchCoupons();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleCouponPackageToggle = (pkgId) => {
+    setCouponForm(prev => {
+      const exists = prev.applicablePackages.includes(pkgId);
+      return {
+        ...prev,
+        applicablePackages: exists
+          ? prev.applicablePackages.filter(id => id !== pkgId)
+          : [...prev.applicablePackages, pkgId]
+      };
+    });
   };
 
   const fetchUsers = async () => {
@@ -992,6 +1138,138 @@ const PlatformOwnerDashboard = ({ onLogout }) => {
               </div>
             );
           })}
+        </div>
+
+        {/* Promo & Discount Coupons Management Section */}
+        <div style={{ background: 'white', borderRadius: '16px', padding: '30px', border: '1px solid #e1e4e8', marginBottom: '40px', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '1.4rem', color: '#1a1a2e', fontWeight: '800' }}>
+                🏷️ Promo & Discount Coupons
+              </h3>
+              <p style={{ margin: '4px 0 0 0', color: '#666', fontSize: '0.9rem' }}>
+                Create percentage or flat discount codes, set usage limits, expiry dates, and target specific subscription packages.
+              </p>
+            </div>
+            <button
+              onClick={openCreateCouponModal}
+              style={{
+                background: 'linear-gradient(135deg, #00a896 0%, #028090 100%)',
+                color: 'white',
+                border: 'none',
+                padding: '10px 20px',
+                borderRadius: '10px',
+                fontWeight: '700',
+                cursor: 'pointer',
+                boxShadow: '0 4px 10px rgba(0,168,150,0.25)'
+              }}
+            >
+              + Create Coupon
+            </button>
+          </div>
+
+          {couponsLoading ? (
+            <p style={{ color: '#64748b' }}>Loading coupons...</p>
+          ) : coupons.length === 0 ? (
+            <div style={{ padding: '24px', textAlign: 'center', background: '#f8fafc', borderRadius: '12px', border: '1px dashed #cbd5e1', color: '#64748b' }}>
+              No coupons created yet. Click <strong>+ Create Coupon</strong> to add your first promo code.
+            </div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
+                <thead>
+                  <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0', textAlign: 'left', color: '#475569' }}>
+                    <th style={{ padding: '12px' }}>Code</th>
+                    <th style={{ padding: '12px' }}>Discount</th>
+                    <th style={{ padding: '12px' }}>Rules & Packages</th>
+                    <th style={{ padding: '12px' }}>Usage</th>
+                    <th style={{ padding: '12px' }}>Validity</th>
+                    <th style={{ padding: '12px' }}>Status</th>
+                    <th style={{ padding: '12px', textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {coupons.map((c) => {
+                    const isExpired = c.validUntil && new Date(c.validUntil) < new Date();
+                    const isExhausted = c.maxUses !== null && c.maxUses !== undefined && c.usedCount >= c.maxUses;
+                    return (
+                      <tr key={c._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                        <td style={{ padding: '12px' }}>
+                          <span style={{ background: '#ecfeff', color: '#0e7490', border: '1px solid #a5f3fc', padding: '4px 10px', borderRadius: '6px', fontWeight: '800', letterSpacing: '0.5px' }}>
+                            {c.code}
+                          </span>
+                          {c.description && (
+                            <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '4px' }}>{c.description}</div>
+                          )}
+                        </td>
+                        <td style={{ padding: '12px', fontWeight: '700', color: '#1a1a2e' }}>
+                          {c.discountType === 'percentage'
+                            ? `${c.discountValue}% OFF`
+                            : `₹${Number(c.discountValue || 0).toLocaleString('en-IN')} OFF`}
+                          {c.maxDiscountAmount ? (
+                            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '500' }}>
+                              Max ₹{Number(c.maxDiscountAmount).toLocaleString('en-IN')}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td style={{ padding: '12px', fontSize: '0.82rem', color: '#475569' }}>
+                          <div>Min Order: {c.minOrderAmount ? `₹${Number(c.minOrderAmount).toLocaleString('en-IN')}` : 'None'}</div>
+                          <div>
+                            Scope:{' '}
+                            {Array.isArray(c.applicablePackages) && c.applicablePackages.length > 0
+                              ? c.applicablePackages.map(p => (typeof p === 'object' ? p.name : p)).join(', ')
+                              : 'All Packages'}
+                          </div>
+                          {c.onePerUser && <div style={{ color: '#028090', fontWeight: '600' }}>1 use / email</div>}
+                        </td>
+                        <td style={{ padding: '12px', fontWeight: '700' }}>
+                          {c.usedCount || 0} / {c.maxUses ?? '∞'}
+                        </td>
+                        <td style={{ padding: '12px', fontSize: '0.82rem', color: isExpired ? '#dc2626' : '#475569' }}>
+                          {c.validFrom ? `From ${new Date(c.validFrom).toLocaleDateString('en-IN')}` : 'Immediate'}
+                          <br />
+                          {c.validUntil ? `Until ${new Date(c.validUntil).toLocaleDateString('en-IN')}` : 'No expiry'}
+                        </td>
+                        <td style={{ padding: '12px' }}>
+                          {!c.isActive ? (
+                            <span style={{ background: '#f1f5f9', color: '#64748b', padding: '4px 10px', borderRadius: '12px', fontSize: '0.78rem', fontWeight: '700' }}>Inactive</span>
+                          ) : isExpired ? (
+                            <span style={{ background: '#fef2f2', color: '#dc2626', padding: '4px 10px', borderRadius: '12px', fontSize: '0.78rem', fontWeight: '700' }}>Expired</span>
+                          ) : isExhausted ? (
+                            <span style={{ background: '#fffbeb', color: '#d97706', padding: '4px 10px', borderRadius: '12px', fontSize: '0.78rem', fontWeight: '700' }}>Limit Reached</span>
+                          ) : (
+                            <span style={{ background: '#ecfdf5', color: '#059669', padding: '4px 10px', borderRadius: '12px', fontSize: '0.78rem', fontWeight: '700' }}>Active</span>
+                          )}
+                        </td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', gap: '6px' }}>
+                            <button
+                              onClick={() => handleToggleCouponActive(c)}
+                              style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '700', color: '#334155' }}
+                            >
+                              {c.isActive ? 'Pause' : 'Activate'}
+                            </button>
+                            <button
+                              onClick={() => openEditCouponModal(c)}
+                              style={{ padding: '5px 10px', borderRadius: '6px', border: 'none', background: 'rgba(0,168,150,0.1)', color: '#028090', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '700' }}
+                            >
+                              ✏️ Edit
+                            </button>
+                            <button
+                              onClick={() => handleDeleteCoupon(c._id)}
+                              style={{ padding: '5px 10px', borderRadius: '6px', border: 'none', background: 'rgba(255,77,79,0.1)', color: '#ff4d4f', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '700' }}
+                            >
+                              🗑️ Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         {/* Inbound Demo Requests & Enterprise Leads Section */}
@@ -2887,6 +3165,201 @@ const PlatformOwnerDashboard = ({ onLogout }) => {
                   style={{ padding: '10px 24px', background: 'linear-gradient(135deg, #00a896 0%, #028090 100%)', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', boxShadow: '0 4px 10px rgba(0,168,150,0.3)' }}
                 >
                   {editingPackageId ? '💾 Update Package' : '✨ Create Package'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Create / Edit Coupon Modal */}
+      {couponModalOpen && (
+        <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.65)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100, padding: '20px' }}>
+          <div style={{ background: 'white', borderRadius: '16px', width: '100%', maxWidth: '620px', maxHeight: '90vh', overflowY: 'auto', padding: '28px', boxShadow: '0 20px 50px rgba(0,0,0,0.25)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.35rem', fontWeight: '800', color: '#1a1a2e' }}>
+                {editingCouponId ? '✏️ Edit Coupon' : '🏷️ Create Promo Coupon'}
+              </h3>
+              <button type="button" onClick={() => setCouponModalOpen(false)} style={{ background: 'transparent', border: 'none', fontSize: '1.4rem', cursor: 'pointer', color: '#64748b' }}>×</button>
+            </div>
+
+            <form onSubmit={handleSaveCoupon} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontWeight: '700', fontSize: '0.85rem', marginBottom: '6px' }}>Coupon Code *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g., WELCOME20"
+                    value={couponForm.code}
+                    onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value.toUpperCase() })}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', textTransform: 'uppercase', fontWeight: '700', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontWeight: '700', fontSize: '0.85rem', marginBottom: '6px' }}>Description</label>
+                  <input
+                    type="text"
+                    placeholder="Launch promo / Enterprise discount"
+                    value={couponForm.description}
+                    onChange={(e) => setCouponForm({ ...couponForm, description: e.target.value })}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontWeight: '700', fontSize: '0.85rem', marginBottom: '6px' }}>Discount Type *</label>
+                  <select
+                    value={couponForm.discountType}
+                    onChange={(e) => setCouponForm({ ...couponForm, discountType: e.target.value })}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
+                  >
+                    <option value="percentage">Percentage (%)</option>
+                    <option value="fixed">Fixed Flat (₹)</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontWeight: '700', fontSize: '0.85rem', marginBottom: '6px' }}>
+                    {couponForm.discountType === 'percentage' ? 'Percent (%) *' : 'Amount (₹) *'}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max={couponForm.discountType === 'percentage' ? 100 : undefined}
+                    required
+                    value={couponForm.discountValue}
+                    onChange={(e) => setCouponForm({ ...couponForm, discountValue: e.target.value })}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontWeight: '700', fontSize: '0.85rem', marginBottom: '6px' }}>Max Discount Cap (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="No cap"
+                    disabled={couponForm.discountType === 'fixed'}
+                    value={couponForm.maxDiscountAmount}
+                    onChange={(e) => setCouponForm({ ...couponForm, maxDiscountAmount: e.target.value })}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box', background: couponForm.discountType === 'fixed' ? '#f8fafc' : '#fff' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontWeight: '700', fontSize: '0.85rem', marginBottom: '6px' }}>Minimum Order Amount (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="0"
+                    value={couponForm.minOrderAmount}
+                    onChange={(e) => setCouponForm({ ...couponForm, minOrderAmount: e.target.value })}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontWeight: '700', fontSize: '0.85rem', marginBottom: '6px' }}>Max Total Redemptions</label>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="Unlimited"
+                    value={couponForm.maxUses}
+                    onChange={(e) => setCouponForm({ ...couponForm, maxUses: e.target.value })}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontWeight: '700', fontSize: '0.85rem', marginBottom: '6px' }}>Valid From</label>
+                  <input
+                    type="date"
+                    value={couponForm.validFrom}
+                    onChange={(e) => setCouponForm({ ...couponForm, validFrom: e.target.value })}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontWeight: '700', fontSize: '0.85rem', marginBottom: '6px' }}>Valid Until (Expiry)</label>
+                  <input
+                    type="date"
+                    value={couponForm.validUntil}
+                    onChange={(e) => setCouponForm({ ...couponForm, validUntil: e.target.value })}
+                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontWeight: '700', fontSize: '0.85rem', marginBottom: '6px' }}>
+                  Applicable Packages <span style={{ fontWeight: '400', color: '#64748b' }}>(leave all unchecked for All Packages)</span>
+                </label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                  {packages.map(pkg => {
+                    const checked = couponForm.applicablePackages.includes(pkg._id);
+                    return (
+                      <label
+                        key={pkg._id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '6px 12px',
+                          borderRadius: '8px',
+                          border: checked ? '1px solid #00a896' : '1px solid #e2e8f0',
+                          background: checked ? 'rgba(0,168,150,0.08)' : '#fff',
+                          fontSize: '0.85rem',
+                          fontWeight: '600',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleCouponPackageToggle(pkg._id)}
+                        />
+                        {pkg.name}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: '600', cursor: 'pointer', fontSize: '0.9rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={couponForm.isActive}
+                    onChange={(e) => setCouponForm({ ...couponForm, isActive: e.target.checked })}
+                  />
+                  Coupon Active
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: '600', cursor: 'pointer', fontSize: '0.9rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={couponForm.onePerUser}
+                    onChange={(e) => setCouponForm({ ...couponForm, onePerUser: e.target.checked })}
+                  />
+                  Limit 1 redemption per email
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setCouponModalOpen(false)}
+                  style={{ padding: '10px 20px', background: 'transparent', border: '1px solid #ccc', borderRadius: '8px', cursor: 'pointer', fontWeight: '600', color: '#666' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  style={{ padding: '10px 24px', background: 'linear-gradient(135deg, #00a896 0%, #028090 100%)', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}
+                >
+                  {editingCouponId ? '💾 Update Coupon' : '✨ Create Coupon'}
                 </button>
               </div>
             </form>

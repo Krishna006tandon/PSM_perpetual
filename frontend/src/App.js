@@ -147,6 +147,7 @@ function App() {
   const canEditPHA = canEditStudy;
   const isAdminUser = isOrgAdmin;
   const isActionOwner = ['action owner', 'external consultant'].includes(effectiveStudyRole);
+  const isManager = effectiveStudyRole === 'manager';
 
 
   useEffect(() => {
@@ -482,8 +483,9 @@ function App() {
           <ActionTrackingRegistry 
             study={activeStudy} 
             canEdit={canEditStudy}
-            canUpdateActionStatus={canEditStudy || isActionOwner}
+            canUpdateActionStatus={canEditStudy || isActionOwner || isManager}
             isActionOwner={isActionOwner}
+            isManager={isManager}
             currentUser={currentUser}
             onBack={() => handleStudyNav('pha')}
             onNavigate={handleStudyNav}

@@ -3,7 +3,7 @@ const router = express.Router();
 const Study = require('../models/Study');
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
-const { requireStudyEditor, requireAdmin, isAdminRole } = require('../middleware/roleAuth');
+const { requireStudyEditor, requireAdmin, requireNotActionOwner, isAdminRole } = require('../middleware/roleAuth');
 const {
   exportStudyBackupData,
   importStudyBackupData,
@@ -157,7 +157,7 @@ router.post('/', async (req, res) => {
 });
 
 // POST initialize chunked study backup import (stays small to pass any proxy buffer limit)
-router.post('/import-backup/init', requireAdmin, async (req, res) => {
+router.post('/import-backup/init', requireNotActionOwner, async (req, res) => {
   try {
     const result = await initChunkedStudyImport(req.body, req.user);
     res.status(201).json(result);
@@ -168,7 +168,7 @@ router.post('/import-backup/init', requireAdmin, async (req, res) => {
 });
 
 // POST append chunk of records during chunked study backup import
-router.post('/import-backup/:studyId/chunk', checkStudyAccess, requireAdmin, async (req, res) => {
+router.post('/import-backup/:studyId/chunk', checkStudyAccess, requireNotActionOwner, async (req, res) => {
   try {
     const result = await importBackupChunk(req.params.studyId, req.body, req.user);
     res.status(200).json(result);
@@ -179,7 +179,7 @@ router.post('/import-backup/:studyId/chunk', checkStudyAccess, requireAdmin, asy
 });
 
 // POST import full study backup (Excel backup parsed payload) into current user's account
-router.post('/import-backup', requireAdmin, async (req, res) => {
+router.post('/import-backup', requireNotActionOwner, async (req, res) => {
   try {
     const result = await importStudyBackupData(req.body, req.user);
     res.status(201).json(result);
@@ -469,7 +469,7 @@ router.post('/:id/revisions', async (req, res) => {
 });
 
 // GET complete study backup JSON (all modules, custom maps, BowTies, Risk Criteria, Columns)
-router.get('/:id/backup-export', requireAdmin, async (req, res) => {
+router.get('/:id/backup-export', requireNotActionOwner, async (req, res) => {
   try {
     req.setTimeout(0);
     res.setTimeout(0);

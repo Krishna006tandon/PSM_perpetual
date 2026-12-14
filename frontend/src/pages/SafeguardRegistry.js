@@ -357,6 +357,9 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
                 {scenarios.some(s => !!s.isBowtie || !!s.safeguardType) && (
                   <th style={{ width: '80px', minWidth: '80px', textAlign: 'center' }}>TYPE (P/M)</th>
                 )}
+                <th className="col-custom">OWNER</th>
+                <th className="col-custom">MAINTENANCE STRATEGY</th>
+                <th className="col-custom">MAINTENANCE FREQUENCY</th>
                 {columns.map(col => (
                   <th key={col.id} className="col-custom">{col.label}</th>
                 ))}
@@ -418,6 +421,42 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
                       </div>
                     </td>
                   )}
+                  <td className="col-custom">
+                    <AutoResizeTextarea
+                      disabled={!canEdit}
+                      dataGramm="false"
+                      spellCheck={true}
+                      value={(sc.safeguardData && sc.safeguardData.owner) || ''}
+                      onChange={(e) => handleCellChange(sc._id, 'owner', e.target.value, true)}
+                      onBlur={(e) => handleBlur(sc._id, 'owner', e.target.value, true)}
+                      minHeight={36}
+                      placeholder="Owner..."
+                    />
+                  </td>
+                  <td className="col-custom">
+                    <AutoResizeTextarea
+                      disabled={!canEdit}
+                      dataGramm="false"
+                      spellCheck={true}
+                      value={(sc.safeguardData && sc.safeguardData.maintenanceStrategy) || ''}
+                      onChange={(e) => handleCellChange(sc._id, 'maintenanceStrategy', e.target.value, true)}
+                      onBlur={(e) => handleBlur(sc._id, 'maintenanceStrategy', e.target.value, true)}
+                      minHeight={36}
+                      placeholder="Maintenance strategy..."
+                    />
+                  </td>
+                  <td className="col-custom">
+                    <AutoResizeTextarea
+                      disabled={!canEdit}
+                      dataGramm="false"
+                      spellCheck={true}
+                      value={(sc.safeguardData && sc.safeguardData.maintenanceFrequency) || ''}
+                      onChange={(e) => handleCellChange(sc._id, 'maintenanceFrequency', e.target.value, true)}
+                      onBlur={(e) => handleBlur(sc._id, 'maintenanceFrequency', e.target.value, true)}
+                      minHeight={36}
+                      placeholder="Maintenance frequency..."
+                    />
+                  </td>
                   {columns.map(col => (
                     <td key={col.id} className="col-custom">
                       {renderCustomCell(sc, col)}

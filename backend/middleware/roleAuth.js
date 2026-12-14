@@ -11,12 +11,14 @@ const STUDY_EDITOR_ROLES = new Set([
 
 const ADMIN_ROLES = new Set(['admin', 'superadmin', 'owner']);
 const ACTION_OWNER_ROLES = new Set(['action owner', 'external consultant']);
+const MANAGER_ROLES = new Set(['manager']);
 
 const normalizeRole = (role) => String(role || '').trim().toLowerCase();
 
 const isStudyEditor = (role) => STUDY_EDITOR_ROLES.has(normalizeRole(role));
 const isAdminRole = (role) => ADMIN_ROLES.has(normalizeRole(role));
 const isActionOwner = (role) => ACTION_OWNER_ROLES.has(normalizeRole(role));
+const isManagerRole = (role) => MANAGER_ROLES.has(normalizeRole(role));
 
 async function resolveEffectiveRole(req) {
   if (!req.user) return '';
@@ -128,12 +130,32 @@ const requireAdmin = (req, res, next) => {
   next();
 };
 
+const requireNotActionOwner = async (req, res, next) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+    const effectiveRole = await resolveEffectiveRole(req);
+    if (isActionOwner(effectiveRole)) {
+      return res.status(403).json({
+        message: 'Access denied: Action Owner cannot import or download studies.'
+      });
+    }
+    next();
+  } catch (err) {
+    console.error('Role authorization error:', err);
+    res.status(500).json({ message: 'Authorization check failed' });
+  }
+};
+
 module.exports = {
   normalizeRole,
   isStudyEditor,
   isAdminRole,
   isActionOwner,
+  isManagerRole,
   resolveEffectiveRole,
   requireStudyEditor,
-  requireAdmin
+  requireAdmin,
+  requireNotActionOwner
 };

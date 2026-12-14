@@ -63,6 +63,7 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit, isAdmin }) => {
   const [isDeleting, setIsDeleting] = useState(false);
 
   const adminAllowed = Boolean(isAdmin) || ['admin', 'superadmin', 'owner'].includes(String(currentUser?.role || '').trim().toLowerCase());
+  const isActionOwnerUser = ['action owner', 'external consultant'].includes(String(currentUser?.role || '').trim().toLowerCase());
 
   
   useEffect(() => {
@@ -198,8 +199,8 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit, isAdmin }) => {
 
       // Full multi-sheet study backup restore (cross-account portable)
       if (isFullBackupWorkbook(workbook)) {
-        if (!adminAllowed) {
-          alert('Only Admin accounts can import a full Study Backup.');
+        if (isActionOwnerUser) {
+          alert('Action Owner accounts cannot import a Study Backup.');
           return;
         }
         const backupPayload = parseStudyBackupWorkbook(workbook);
@@ -434,7 +435,7 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit, isAdmin }) => {
                     <p>{study.phaType} • {new Date(study.lastAccessed).toLocaleDateString()}</p>
                   </div>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                    {adminAllowed && (
+                    {!isActionOwnerUser && (
                       <button
                         type="button"
                         onClick={() => handleExportBackup(study)}

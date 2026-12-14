@@ -16,6 +16,7 @@ const ROLES = [
   'Maintenance Lead',
   'Environmental Engineer',
   'Project Manager',
+  'Manager',
   'Facilitator',
   'Subject Matter Expert',
   'Action Owner',

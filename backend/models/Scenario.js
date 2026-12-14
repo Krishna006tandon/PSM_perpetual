@@ -61,6 +61,22 @@ const scenarioSchema = new mongoose.Schema({
     updatedByRole: { type: String, default: '' },
     updatedAt: { type: Date, default: Date.now }
   }],
+
+  // Due date extension request & count
+  dueDateExtensionCount: { type: Number, default: 0 },
+  dueDateExtensionRequest: {
+    requestedDueDate: { type: String, default: '' },
+    reason: { type: String, default: '' },
+    status: { type: String, enum: ['', 'pending', 'approved', 'declined'], default: '' },
+    requestedBy: { type: String, default: '' },
+    requestedByEmail: { type: String, default: '' },
+    requestedAt: { type: Date },
+    reviewedBy: { type: String, default: '' },
+    reviewedAt: { type: Date },
+    reviewComment: { type: String, default: '' }
+  },
+  lastReminderSentAt: { type: Date },
+  lastReminderSentBy: { type: String, default: '' },
   
   // LOPA specific fields (Mixed to support numeric/string SIL like '<1', scientific notation tolerances, and custom LOPA columns)
   lopaData: { type: mongoose.Schema.Types.Mixed, default: {} },

@@ -19,10 +19,12 @@ const ActionTrackingRegistry = ({
   canEdit,
   canUpdateActionStatus,
   isActionOwner,
+  isManager,
   currentUser
 }) => {
   const canEditFull = Boolean(canEdit);
   const canUpdateStatus = canUpdateActionStatus !== undefined ? Boolean(canUpdateActionStatus) : canEditFull;
+  const isManagerUser = Boolean(isManager);
 
   const [scenarios, setScenarios] = useState([]);
   const [columns, setColumns] = useState([]);
@@ -42,6 +44,10 @@ const ActionTrackingRegistry = ({
   const [historyModalScenarioId, setHistoryModalScenarioId] = useState(null);
   const [isSummaryModalOpen, setIsSummaryModalOpen] = useState(false);
   const [updateModalState, setUpdateModalState] = useState(null); // { scenario, status, remarks, comment, saving }
+  const [sortConfig, setSortConfig] = useState({ key: 'default', direction: 'asc' });
+  const [extensionModalState, setExtensionModalState] = useState(null); // { scenario, requestedDueDate, reason, saving }
+  const [reviewModalState, setReviewModalState] = useState(null); // { scenario, decision, reviewComment, saving }
+  const [sendingReminderId, setSendingReminderId] = useState(null);
   const scenariosRef = useRef([]);
 
   useEffect(() => {
@@ -501,8 +507,124 @@ const ActionTrackingRegistry = ({
     XLSX.writeFile(wb, `${safeStudy}_Action_Tracking_Summary.xlsx`);
   };
 
+  const handleSort = (key) => {
+    setSortConfig(prev => {
+      if (prev.key === key) {
+        return { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' };
+      }
+      return { key, direction: 'asc' };
+    });
+  };
+
+  const getSortIndicator = (key) => {
+    if (sortConfig.key !== key) return ' ↕';
+    return sortConfig.direction === 'asc' ? ' ↑' : ' ↓';
+  };
+
+  const handleSendReminder = async (sc) => {
+    if (!sc?._id) return;
+    setSendingReminderId(sc._id);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/api/scenarios/${sc._id}/action-reminder`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({})
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to send reminder');
+      }
+      const updated = await res.json();
+      setScenarios(prev => prev.map(item => (item._id === updated._id ? updated : item)));
+      alert(`Reminder sent to ${(sc.actionTrackingData && sc.actionTrackingData.assignAction) || 'Action Owner'}!`);
+    } catch (err) {
+      alert(err.message || 'Failed to send reminder');
+    } finally {
+      setSendingReminderId(null);
+    }
+  };
+
+  const handleRequestExtensionSubmit = async (e) => {
+    e.preventDefault();
+    if (!extensionModalState?.scenario?._id) return;
+    if (!extensionModalState.requestedDueDate) {
+      alert('Please select a new due date.');
+      return;
+    }
+    setExtensionModalState(prev => ({ ...prev, saving: true }));
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/api/scenarios/${extensionModalState.scenario._id}/due-date-extension`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          requestedDueDate: extensionModalState.requestedDueDate,
+          reason: extensionModalState.reason
+        })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to request extension');
+      }
+      const updated = await res.json();
+      setScenarios(prev => prev.map(item => (item._id === updated._id ? updated : item)));
+      setExtensionModalState(null);
+    } catch (err) {
+      alert(err.message || 'Failed to request extension');
+      setExtensionModalState(prev => (prev ? { ...prev, saving: false } : null));
+    }
+  };
+
+  const handleReviewExtensionSubmit = async (e) => {
+    e.preventDefault();
+    if (!reviewModalState?.scenario?._id) return;
+    setReviewModalState(prev => ({ ...prev, saving: true }));
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/api/scenarios/${reviewModalState.scenario._id}/due-date-extension/review`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          decision: reviewModalState.decision,
+          reviewComment: reviewModalState.reviewComment
+        })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to review extension request');
+      }
+      const updated = await res.json();
+      setScenarios(prev => prev.map(item => (item._id === updated._id ? updated : item)));
+      setReviewModalState(null);
+    } catch (err) {
+      alert(err.message || 'Failed to review extension request');
+      setReviewModalState(prev => (prev ? { ...prev, saving: false } : null));
+    }
+  };
+
   const filteredScenarios = useMemo(() => {
-    return scenarios.filter(sc => {
+    const userName = String(currentUser?.name || '').trim().toLowerCase();
+    const userEmail = String(currentUser?.email || '').trim().toLowerCase();
+
+    const filtered = scenarios.filter(sc => {
+      // Action Owner (not Manager) only sees actions assigned to them
+      if (isActionOwner && !isManagerUser && !canEditFull) {
+        const assigned = String((sc.actionTrackingData && sc.actionTrackingData.assignAction) || '').trim().toLowerCase();
+        const matchesName = userName && assigned === userName;
+        const matchesEmail = userEmail && assigned === userEmail;
+        if (!matchesName && !matchesEmail) return false;
+      }
+
       if (statusFilter !== 'ALL') {
         const st = String(sc.status || '').trim().toLowerCase();
         if (statusFilter === 'OPEN' && st !== '' && st !== 'open') return false;
@@ -535,8 +657,43 @@ const ActionTrackingRegistry = ({
 
       return true;
     });
+
+    if (sortConfig.key === 'default') return filtered;
+
+    const getSortValue = (sc, key) => {
+      switch (key) {
+        case 'node':
+          return String(sc.nodeId?.description || '').toLowerCase();
+        case 'recommendation':
+          return String(sc.additionalProtection || '').toLowerCase();
+        case 'assignAction':
+          return String((sc.actionTrackingData && sc.actionTrackingData.assignAction) || '').toLowerCase();
+        case 'dueDate':
+          return String((sc.actionTrackingData && sc.actionTrackingData.dueDate) || '');
+        case 'status':
+          return String(sc.status || '').toLowerCase();
+        case 'remarks':
+          return String(sc.remarks || '').toLowerCase();
+        case 'createdAt':
+          return sc.createdAt ? new Date(sc.createdAt).getTime() : 0;
+        case 'updatedAt':
+          return sc.updatedAt ? new Date(sc.updatedAt).getTime() : 0;
+        default:
+          return String((sc.actionTrackingData && sc.actionTrackingData[key]) || '').toLowerCase();
+      }
+    };
+
+    const dir = sortConfig.direction === 'asc' ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      const valA = getSortValue(a, sortConfig.key);
+      const valB = getSortValue(b, sortConfig.key);
+      if (typeof valA === 'number' && typeof valB === 'number') {
+        return (valA - valB) * dir;
+      }
+      return String(valA).localeCompare(String(valB)) * dir;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scenarios, searchTerm, statusFilter, ownerFilter, todayIso]);
+  }, [scenarios, searchTerm, statusFilter, ownerFilter, todayIso, sortConfig, isActionOwner, isManagerUser, canEditFull, currentUser]);
 
   const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(filteredScenarios.length / pageSize));
 
@@ -634,6 +791,35 @@ const ActionTrackingRegistry = ({
             onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }} 
           />
           <select
+            value={`${sortConfig.key}:${sortConfig.direction}`}
+            onChange={(e) => {
+              const [key, direction] = e.target.value.split(':');
+              setSortConfig({ key, direction });
+              setCurrentPage(1);
+            }}
+            style={{
+              padding: '8px 10px',
+              borderRadius: '6px',
+              border: '1px solid #cbd5e1',
+              fontSize: '12px',
+              backgroundColor: '#fff',
+              color: '#334155'
+            }}
+            title="Sort Actions"
+          >
+            <option value="default:asc">Sort: Default Order</option>
+            <option value="updatedAt:desc">Timestamp: Recently Updated</option>
+            <option value="updatedAt:asc">Timestamp: Oldest Updated</option>
+            <option value="createdAt:desc">Timestamp: Newest Created</option>
+            <option value="createdAt:asc">Timestamp: Oldest Created</option>
+            <option value="dueDate:asc">Due Date: Earliest First</option>
+            <option value="dueDate:desc">Due Date: Latest First</option>
+            <option value="status:asc">Status: A → Z</option>
+            <option value="status:desc">Status: Z → A</option>
+            <option value="assignAction:asc">Owner: A → Z</option>
+            <option value="recommendation:asc">Recommendation: A → Z</option>
+          </select>
+          <select
             value={ownerFilter}
             onChange={(e) => { setOwnerFilter(e.target.value); setCurrentPage(1); }}
             style={{
@@ -711,11 +897,19 @@ const ActionTrackingRegistry = ({
                 <th className="col-custom" style={{width: '200px'}}>RECOMMENDATION</th>
                 <th style={{width: '135px', textAlign: 'center'}}>ACTIONS</th>
                 <th className="col-custom">RESPONSIBLE PERSON</th>
-                <th className="col-custom">TRACK DUE DATE</th>
-                <th className="col-custom">UPDATE STATUS</th>
-                <th className="col-custom">REMARKS</th>
+                <th className="col-custom" style={{ cursor: 'pointer' }} onClick={() => handleSort('dueDate')}>
+                  TRACK DUE DATE{getSortIndicator('dueDate')}
+                </th>
+                <th className="col-custom" style={{ cursor: 'pointer' }} onClick={() => handleSort('status')}>
+                  UPDATE STATUS{getSortIndicator('status')}
+                </th>
+                <th className="col-custom" style={{ cursor: 'pointer' }} onClick={() => handleSort('remarks')}>
+                  REMARKS{getSortIndicator('remarks')}
+                </th>
                 {columns.map(col => (
-                  <th key={col.id} className="col-custom">{col.label}</th>
+                  <th key={col.id} className="col-custom" style={{ cursor: 'pointer' }} onClick={() => handleSort(col.id)}>
+                    {col.label}{getSortIndicator(col.id)}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -762,6 +956,75 @@ const ActionTrackingRegistry = ({
                         >
                           💬 Update
                         </button>
+                      )}
+                      {(isManagerUser || canEditFull) && (
+                        <button
+                          type="button"
+                          disabled={sendingReminderId === sc._id}
+                          onClick={() => handleSendReminder(sc)}
+                          title="Send Due Date Reminder to Action Owner"
+                          style={{
+                            cursor: sendingReminderId === sc._id ? 'wait' : 'pointer',
+                            color: '#b45309',
+                            background: '#fffbeb',
+                            border: '1px solid #fde68a',
+                            borderRadius: '4px',
+                            padding: '2px 7px',
+                            fontSize: '11px',
+                            fontWeight: 600
+                          }}
+                        >
+                          {sendingReminderId === sc._id ? 'Sending...' : '🔔 Remind'}
+                        </button>
+                      )}
+                      {isActionOwner && !isManagerUser && (
+                        <button
+                          type="button"
+                          onClick={() => setExtensionModalState({
+                            scenario: sc,
+                            requestedDueDate: (sc.actionTrackingData && sc.actionTrackingData.dueDate) || '',
+                            reason: '',
+                            saving: false
+                          })}
+                          title="Request Due Date Extension from Manager"
+                          style={{
+                            cursor: 'pointer',
+                            color: '#1d4ed8',
+                            background: '#eff6ff',
+                            border: '1px solid #bfdbfe',
+                            borderRadius: '4px',
+                            padding: '2px 7px',
+                            fontSize: '11px',
+                            fontWeight: 600
+                          }}
+                        >
+                          📅 Extend
+                        </button>
+                      )}
+                      {sc.dueDateExtensionRequest?.status === 'pending' && (
+                        <div style={{ fontSize: '10px', color: '#b45309', fontWeight: 700, marginTop: '2px' }}>
+                          Ext Req: {sc.dueDateExtensionRequest.requestedDueDate}
+                          {(isManagerUser || canEditFull) && (
+                            <div style={{ display: 'flex', gap: '3px', justifyContent: 'center', marginTop: '2px' }}>
+                              <button
+                                type="button"
+                                onClick={() => setReviewModalState({ scenario: sc, decision: 'approved', reviewComment: '', saving: false })}
+                                title="Approve Due Date Extension"
+                                style={{ cursor: 'pointer', background: '#10b981', color: '#fff', border: 'none', borderRadius: '3px', padding: '1px 5px', fontSize: '10px' }}
+                              >
+                                ✓
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setReviewModalState({ scenario: sc, decision: 'declined', reviewComment: '', saving: false })}
+                                title="Decline Due Date Extension"
+                                style={{ cursor: 'pointer', background: '#ef4444', color: '#fff', border: 'none', borderRadius: '3px', padding: '1px 5px', fontSize: '10px' }}
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       )}
                       <button
                         type="button"
@@ -976,6 +1239,98 @@ const ActionTrackingRegistry = ({
         />
       )}
 
+      {/* Request Due Date Extension Modal (Action Owner) */}
+      {extensionModalState && (
+        <div className="modal-overlay" style={{ zIndex: 10000 }}>
+          <div className="modal-content" style={{ maxWidth: '480px', width: '92%', padding: '24px', borderRadius: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0 }}>📅 Request Due Date Extension</h3>
+              <button type="button" onClick={() => setExtensionModalState(null)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer' }}>&times;</button>
+            </div>
+            <p style={{ fontSize: '13px', color: '#475569', backgroundColor: '#f8fafc', padding: '10px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+              <strong>Current Due Date:</strong> {(extensionModalState.scenario.actionTrackingData && extensionModalState.scenario.actionTrackingData.dueDate) || 'Not set'}
+            </p>
+            <form onSubmit={handleRequestExtensionSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>NEW REQUESTED DUE DATE</label>
+                <input
+                  type="date"
+                  required
+                  value={extensionModalState.requestedDueDate}
+                  onChange={(e) => setExtensionModalState(prev => ({ ...prev, requestedDueDate: e.target.value }))}
+                  style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>REASON FOR EXTENSION</label>
+                <textarea
+                  rows={3}
+                  value={extensionModalState.reason}
+                  onChange={(e) => setExtensionModalState(prev => ({ ...prev, reason: e.target.value }))}
+                  placeholder="Explain why due date extension is needed..."
+                  style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="button" onClick={() => setExtensionModalState(null)} style={{ padding: '8px 14px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}>Cancel</button>
+                <button type="submit" disabled={extensionModalState.saving} style={{ padding: '8px 14px', borderRadius: '6px', border: 'none', background: '#2563eb', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>
+                  {extensionModalState.saving ? 'Submitting...' : 'Submit Request'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Review Due Date Extension Modal (Manager) */}
+      {reviewModalState && (
+        <div className="modal-overlay" style={{ zIndex: 10000 }}>
+          <div className="modal-content" style={{ maxWidth: '480px', width: '92%', padding: '24px', borderRadius: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0 }}>
+                {reviewModalState.decision === 'approved' ? '✅ Approve Due Date Extension' : '❌ Decline Due Date Extension'}
+              </h3>
+              <button type="button" onClick={() => setReviewModalState(null)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer' }}>&times;</button>
+            </div>
+            <div style={{ fontSize: '13px', color: '#475569', backgroundColor: '#f8fafc', padding: '10px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+              <div><strong>Requested By:</strong> {reviewModalState.scenario.dueDateExtensionRequest?.requestedBy || 'Action Owner'}</div>
+              <div><strong>Requested Due Date:</strong> {reviewModalState.scenario.dueDateExtensionRequest?.requestedDueDate}</div>
+              <div><strong>Reason:</strong> {reviewModalState.scenario.dueDateExtensionRequest?.reason || '—'}</div>
+            </div>
+            <form onSubmit={handleReviewExtensionSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>MANAGER COMMENT (OPTIONAL)</label>
+                <textarea
+                  rows={3}
+                  value={reviewModalState.reviewComment}
+                  onChange={(e) => setReviewModalState(prev => ({ ...prev, reviewComment: e.target.value }))}
+                  placeholder="Add approval/decline note..."
+                  style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="button" onClick={() => setReviewModalState(null)} style={{ padding: '8px 14px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}>Cancel</button>
+                <button
+                  type="submit"
+                  disabled={reviewModalState.saving}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    background: reviewModalState.decision === 'approved' ? '#10b981' : '#ef4444',
+                    color: '#fff',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {reviewModalState.saving ? 'Saving...' : reviewModalState.decision === 'approved' ? 'Confirm Approve' : 'Confirm Decline'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Update Status & Comment Modal */}
       {updateModalState && (
         <div className="modal-overlay" style={{ zIndex: 10000 }}>
@@ -1038,7 +1393,12 @@ const ActionTrackingRegistry = ({
           <div className="modal-content" style={{ maxWidth: '640px', width: '94%', maxHeight: '82vh', overflowY: 'auto', padding: '24px', borderRadius: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
               <h3 style={{ margin: 0 }}>📜 Action Update History</h3>
-              <button type="button" onClick={() => setHistoryModalScenarioId(null)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer' }}>&times;</button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span style={{ fontSize: '12px', fontWeight: 700, padding: '3px 8px', borderRadius: '999px', backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe' }}>
+                  Due Date Extended: {activeHistoryScenario.dueDateExtensionCount || 0} time(s)
+                </span>
+                <button type="button" onClick={() => setHistoryModalScenarioId(null)} style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer' }}>&times;</button>
+              </div>
             </div>
             <div style={{ fontSize: '13px', color: '#334155', backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '14px' }}>
               <div><strong>Node:</strong> {activeHistoryScenario.nodeId?.description || '—'}</div>

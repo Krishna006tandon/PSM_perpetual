@@ -3,7 +3,7 @@ const router = express.Router();
 const Scenario = require('../models/Scenario');
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
-const { isStudyEditor, isActionOwner, resolveEffectiveRole, requireStudyEditor } = require('../middleware/roleAuth');
+const { isStudyEditor, isActionOwner, isManagerRole, resolveEffectiveRole, requireStudyEditor } = require('../middleware/roleAuth');
 const { syncBowTiesFromPHA } = require('../services/bowtieSyncService');
 
 const getMapOrObjVal = (mapOrObj, key) => {
@@ -313,7 +313,7 @@ router.put('/:id', async (req, res) => {
   try {
     const effectiveRole = await resolveEffectiveRole(req);
     const editorAllowed = isStudyEditor(effectiveRole);
-    const actionOwnerAllowed = isActionOwner(effectiveRole);
+    const actionOwnerAllowed = isActionOwner(effectiveRole) || isManagerRole(effectiveRole);
 
     if (!editorAllowed && !actionOwnerAllowed) {
       return res.status(403).json({
@@ -381,11 +381,200 @@ router.put('/:id', async (req, res) => {
   }
 });
 
+// POST Action Owner requests a due date extension
+router.post('/:id/due-date-extension', async (req, res) => {
+  try {
+    const effectiveRole = await resolveEffectiveRole(req);
+    if (!isActionOwner(effectiveRole) && !isStudyEditor(effectiveRole) && !isManagerRole(effectiveRole)) {
+      return res.status(403).json({ message: 'Unauthorized to request due date extension.' });
+    }
+
+    const existing = await Scenario.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ message: 'Scenario not found' });
+    }
+
+    const { requestedDueDate, reason } = req.body || {};
+    if (!requestedDueDate || !String(requestedDueDate).trim()) {
+      return res.status(400).json({ message: 'Requested due date is required.' });
+    }
+
+    const currentDueDate = String(getMapOrObjVal(existing.actionTrackingData, 'dueDate') || '');
+    const requesterName = req.user?.name || req.user?.email || 'Action Owner';
+
+    const updatedScenario = await Scenario.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          dueDateExtensionRequest: {
+            requestedDueDate: String(requestedDueDate).trim(),
+            reason: String(reason || '').trim(),
+            status: 'pending',
+            requestedBy: requesterName,
+            requestedByEmail: req.user?.email || '',
+            requestedAt: new Date(),
+            reviewedBy: '',
+            reviewedAt: null,
+            reviewComment: ''
+          }
+        },
+        $push: {
+          actionHistory: {
+            field: 'Due Date Extension Request',
+            oldValue: currentDueDate || 'None',
+            newValue: String(requestedDueDate).trim(),
+            comment: reason ? `Requested: ${String(reason).trim()}` : 'Extension requested',
+            updatedByUserId: req.user?.userId || undefined,
+            updatedByName: requesterName,
+            updatedByEmail: req.user?.email || '',
+            updatedByRole: effectiveRole || req.user?.role || '',
+            updatedAt: new Date()
+          }
+        }
+      },
+      { new: true, runValidators: true }
+    )
+      .populate('nodeId')
+      .populate('deviationId')
+      .populate('causeId');
+
+    res.json(updatedScenario);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+// PATCH Manager (or Study Editor) approves or declines a due date extension request
+router.patch('/:id/due-date-extension/review', async (req, res) => {
+  try {
+    const effectiveRole = await resolveEffectiveRole(req);
+    if (!isManagerRole(effectiveRole) && !isStudyEditor(effectiveRole)) {
+      return res.status(403).json({
+        message: 'Only Manager or Study Editor can approve or decline due date extension requests.'
+      });
+    }
+
+    const existing = await Scenario.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ message: 'Scenario not found' });
+    }
+
+    const { decision, reviewComment } = req.body || {};
+    if (!['approved', 'declined'].includes(decision)) {
+      return res.status(400).json({ message: 'Decision must be "approved" or "declined".' });
+    }
+
+    const reqData = existing.dueDateExtensionRequest || {};
+    if (reqData.status !== 'pending' || !reqData.requestedDueDate) {
+      return res.status(400).json({ message: 'No pending due date extension request found.' });
+    }
+
+    const reviewerName = req.user?.name || req.user?.email || 'Manager';
+    const currentDueDate = String(getMapOrObjVal(existing.actionTrackingData, 'dueDate') || '');
+    const setObj = {
+      'dueDateExtensionRequest.status': decision,
+      'dueDateExtensionRequest.reviewedBy': reviewerName,
+      'dueDateExtensionRequest.reviewedAt': new Date(),
+      'dueDateExtensionRequest.reviewComment': String(reviewComment || '').trim()
+    };
+
+    const updateOp = {
+      $set: setObj,
+      $push: {
+        actionHistory: {
+          field: decision === 'approved' ? 'Due Date Extended (Approved)' : 'Due Date Extension Declined',
+          oldValue: currentDueDate || 'None',
+          newValue: decision === 'approved' ? reqData.requestedDueDate : currentDueDate || 'Unchanged',
+          comment: reviewComment
+            ? `${decision.toUpperCase()}: ${String(reviewComment).trim()}`
+            : `Extension ${decision} by ${reviewerName}`,
+          updatedByUserId: req.user?.userId || undefined,
+          updatedByName: reviewerName,
+          updatedByEmail: req.user?.email || '',
+          updatedByRole: effectiveRole || req.user?.role || '',
+          updatedAt: new Date()
+        }
+      }
+    };
+
+    if (decision === 'approved') {
+      setObj['actionTrackingData.dueDate'] = reqData.requestedDueDate;
+      updateOp.$inc = { dueDateExtensionCount: 1 };
+    }
+
+    const updatedScenario = await Scenario.findByIdAndUpdate(
+      req.params.id,
+      updateOp,
+      { new: true, runValidators: true }
+    )
+      .populate('nodeId')
+      .populate('deviationId')
+      .populate('causeId');
+
+    res.json(updatedScenario);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+// POST Manager (or Study Editor) sends a due date reminder to Action Owner
+router.post('/:id/action-reminder', async (req, res) => {
+  try {
+    const effectiveRole = await resolveEffectiveRole(req);
+    if (!isManagerRole(effectiveRole) && !isStudyEditor(effectiveRole)) {
+      return res.status(403).json({
+        message: 'Only Manager or Study Editor can send due date reminders.'
+      });
+    }
+
+    const existing = await Scenario.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ message: 'Scenario not found' });
+    }
+
+    const senderName = req.user?.name || req.user?.email || 'Manager';
+    const assignedOwner = String(getMapOrObjVal(existing.actionTrackingData, 'assignAction') || 'Action Owner');
+    const dueDate = String(getMapOrObjVal(existing.actionTrackingData, 'dueDate') || 'Not set');
+    const { message } = req.body || {};
+
+    const updatedScenario = await Scenario.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          lastReminderSentAt: new Date(),
+          lastReminderSentBy: senderName
+        },
+        $push: {
+          actionHistory: {
+            field: 'Due Date Reminder',
+            oldValue: dueDate,
+            newValue: `Reminder sent to ${assignedOwner}`,
+            comment: message ? String(message).trim() : `Reminder sent by ${senderName} (Due: ${dueDate})`,
+            updatedByUserId: req.user?.userId || undefined,
+            updatedByName: senderName,
+            updatedByEmail: req.user?.email || '',
+            updatedByRole: effectiveRole || req.user?.role || '',
+            updatedAt: new Date()
+          }
+        }
+      },
+      { new: true, runValidators: true }
+    )
+      .populate('nodeId')
+      .populate('deviationId')
+      .populate('causeId');
+
+    res.json(updatedScenario);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
 // POST dedicated Action Tracking status & comment update (for Action Owners & Study Editors)
 router.post('/:id/action-update', async (req, res) => {
   try {
     const effectiveRole = await resolveEffectiveRole(req);
-    if (!isStudyEditor(effectiveRole) && !isActionOwner(effectiveRole)) {
+    if (!isStudyEditor(effectiveRole) && !isActionOwner(effectiveRole) && !isManagerRole(effectiveRole)) {
       return res.status(403).json({
         message: 'Read-only access: You cannot update Action Tracking status.'
       });
@@ -419,6 +608,195 @@ router.post('/:id/action-update', async (req, res) => {
     const updatedScenario = await Scenario.findByIdAndUpdate(
       req.params.id,
       updateOp,
+      { new: true, runValidators: true }
+    )
+      .populate('nodeId')
+      .populate('deviationId')
+      .populate('causeId');
+
+    res.json(updatedScenario);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+// POST Action Owner requests a due date extension
+router.post('/:id/due-date-extension', async (req, res) => {
+  try {
+    const effectiveRole = await resolveEffectiveRole(req);
+    if (!isActionOwner(effectiveRole) && !isStudyEditor(effectiveRole) && !isManagerRole(effectiveRole)) {
+      return res.status(403).json({ message: 'Unauthorized to request due date extension.' });
+    }
+
+    const existing = await Scenario.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ message: 'Scenario not found' });
+    }
+
+    const { requestedDueDate, reason } = req.body || {};
+    if (!requestedDueDate || !String(requestedDueDate).trim()) {
+      return res.status(400).json({ message: 'Requested due date is required.' });
+    }
+
+    const currentDueDate = String(getMapOrObjVal(existing.actionTrackingData, 'dueDate') || '');
+    const requesterName = req.user?.name || req.user?.email || 'Action Owner';
+
+    const updatedScenario = await Scenario.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          dueDateExtensionRequest: {
+            requestedDueDate: String(requestedDueDate).trim(),
+            reason: String(reason || '').trim(),
+            status: 'pending',
+            requestedBy: requesterName,
+            requestedByEmail: req.user?.email || '',
+            requestedAt: new Date(),
+            reviewedBy: '',
+            reviewedAt: null,
+            reviewComment: ''
+          }
+        },
+        $push: {
+          actionHistory: {
+            field: 'Due Date Extension Request',
+            oldValue: currentDueDate || 'None',
+            newValue: String(requestedDueDate).trim(),
+            comment: reason ? `Requested: ${String(reason).trim()}` : 'Extension requested',
+            updatedByUserId: req.user?.userId || undefined,
+            updatedByName: requesterName,
+            updatedByEmail: req.user?.email || '',
+            updatedByRole: effectiveRole || req.user?.role || '',
+            updatedAt: new Date()
+          }
+        }
+      },
+      { new: true, runValidators: true }
+    )
+      .populate('nodeId')
+      .populate('deviationId')
+      .populate('causeId');
+
+    res.json(updatedScenario);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+// PATCH Manager (or Study Editor) approves or declines a due date extension request
+router.patch('/:id/due-date-extension/review', async (req, res) => {
+  try {
+    const effectiveRole = await resolveEffectiveRole(req);
+    if (!isManagerRole(effectiveRole) && !isStudyEditor(effectiveRole)) {
+      return res.status(403).json({
+        message: 'Only Manager or Study Editor can approve or decline due date extension requests.'
+      });
+    }
+
+    const existing = await Scenario.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ message: 'Scenario not found' });
+    }
+
+    const { decision, reviewComment } = req.body || {};
+    if (!['approved', 'declined'].includes(decision)) {
+      return res.status(400).json({ message: 'Decision must be "approved" or "declined".' });
+    }
+
+    const reqData = existing.dueDateExtensionRequest || {};
+    if (reqData.status !== 'pending' || !reqData.requestedDueDate) {
+      return res.status(400).json({ message: 'No pending due date extension request found.' });
+    }
+
+    const reviewerName = req.user?.name || req.user?.email || 'Manager';
+    const currentDueDate = String(getMapOrObjVal(existing.actionTrackingData, 'dueDate') || '');
+    const setObj = {
+      'dueDateExtensionRequest.status': decision,
+      'dueDateExtensionRequest.reviewedBy': reviewerName,
+      'dueDateExtensionRequest.reviewedAt': new Date(),
+      'dueDateExtensionRequest.reviewComment': String(reviewComment || '').trim()
+    };
+
+    const updateOp = {
+      $set: setObj,
+      $push: {
+        actionHistory: {
+          field: decision === 'approved' ? 'Due Date Extended (Approved)' : 'Due Date Extension Declined',
+          oldValue: currentDueDate || 'None',
+          newValue: decision === 'approved' ? reqData.requestedDueDate : currentDueDate || 'Unchanged',
+          comment: reviewComment
+            ? `${decision.toUpperCase()}: ${String(reviewComment).trim()}`
+            : `Extension ${decision} by ${reviewerName}`,
+          updatedByUserId: req.user?.userId || undefined,
+          updatedByName: reviewerName,
+          updatedByEmail: req.user?.email || '',
+          updatedByRole: effectiveRole || req.user?.role || '',
+          updatedAt: new Date()
+        }
+      }
+    };
+
+    if (decision === 'approved') {
+      setObj['actionTrackingData.dueDate'] = reqData.requestedDueDate;
+      updateOp.$inc = { dueDateExtensionCount: 1 };
+    }
+
+    const updatedScenario = await Scenario.findByIdAndUpdate(
+      req.params.id,
+      updateOp,
+      { new: true, runValidators: true }
+    )
+      .populate('nodeId')
+      .populate('deviationId')
+      .populate('causeId');
+
+    res.json(updatedScenario);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+// POST Manager (or Study Editor) sends a due date reminder to Action Owner
+router.post('/:id/action-reminder', async (req, res) => {
+  try {
+    const effectiveRole = await resolveEffectiveRole(req);
+    if (!isManagerRole(effectiveRole) && !isStudyEditor(effectiveRole)) {
+      return res.status(403).json({
+        message: 'Only Manager or Study Editor can send due date reminders.'
+      });
+    }
+
+    const existing = await Scenario.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ message: 'Scenario not found' });
+    }
+
+    const senderName = req.user?.name || req.user?.email || 'Manager';
+    const assignedOwner = String(getMapOrObjVal(existing.actionTrackingData, 'assignAction') || 'Action Owner');
+    const dueDate = String(getMapOrObjVal(existing.actionTrackingData, 'dueDate') || 'Not set');
+    const { message } = req.body || {};
+
+    const updatedScenario = await Scenario.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          lastReminderSentAt: new Date(),
+          lastReminderSentBy: senderName
+        },
+        $push: {
+          actionHistory: {
+            field: 'Due Date Reminder',
+            oldValue: dueDate,
+            newValue: `Reminder sent to ${assignedOwner}`,
+            comment: message ? String(message).trim() : `Reminder sent by ${senderName} (Due: ${dueDate})`,
+            updatedByUserId: req.user?.userId || undefined,
+            updatedByName: senderName,
+            updatedByEmail: req.user?.email || '',
+            updatedByRole: effectiveRole || req.user?.role || '',
+            updatedAt: new Date()
+          }
+        }
+      },
       { new: true, runValidators: true }
     )
       .populate('nodeId')

@@ -24,6 +24,7 @@ import RecommendationsHub from './pages/RecommendationsHub';
 import BowTieAnalysis from './pages/BowTieAnalysis';
 import Settings from './pages/Settings';
 import IncidentDashboard from './pages/IncidentDashboard';
+import AnalyticsDashboard from './pages/AnalyticsDashboard';
 import SystemStabilizer from './components/SystemStabilizer';
 import GlobalSpellChecker from './components/GlobalSpellChecker';
 import RaiseTicketModal from './components/RaiseTicketModal';
@@ -688,6 +689,18 @@ function App() {
       );
     }
 
+    if (currentView === 'analytics') {
+      return (
+        <AnalyticsDashboard
+          currentUser={currentUser}
+          theme={theme}
+          toggleTheme={toggleTheme}
+          onBackToDashboard={() => setCurrentView('dashboard')}
+          hasFeature={hasFeature}
+        />
+      );
+    }
+
     if (currentView === 'recommendations' || currentView === 'recommendations-pha' || currentView === 'recommendations-moc') {
       const initialTab = currentView === 'recommendations-moc' ? 'moc' : 'pha';
       return (
@@ -767,6 +780,11 @@ function App() {
               <span className="status-badge status-info">View Details</span>
             </div>
           )}
+          <div className="card" onClick={() => setCurrentView('analytics')} style={{ cursor: 'pointer', padding: '32px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '200px' }}>
+            <h3>Analytics</h3>
+            <p>Enterprise PSM KPIs &amp; Risk Trends</p>
+            <span className="status-badge status-info">View Insights</span>
+          </div>
           <div className="card" onClick={() => setCurrentView('settings')} style={{ cursor: 'pointer', padding: '32px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '200px' }}>
             <h3>Settings</h3>
             <p>Preferences & Column Visibility</p>

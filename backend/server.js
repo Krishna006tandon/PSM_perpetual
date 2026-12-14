@@ -59,6 +59,7 @@ const columnRoutes = require('./routes/columnRoutes');
 const riskCriteriaRoutes = require('./routes/riskCriteriaRoutes');
 const bowtieRoutes = require('./routes/bowtieRoutes');
 const ticketRoutes = require('./routes/ticketRoutes');
+const analyticsRoutes = require('./routes/analyticsRoutes');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/public', publicRoutes);
@@ -75,6 +76,7 @@ app.use('/api/columns', columnRoutes);
 app.use('/api/risk-criteria', riskCriteriaRoutes);
 app.use('/api/bowtie', bowtieRoutes);
 app.use('/api/tickets', ticketRoutes);
+app.use('/api/analytics', analyticsRoutes);
 
 // Database connection
 // Global JSON error handler so CORS headers and readable error details are preserved

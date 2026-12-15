@@ -1,5 +1,21 @@
 const mongoose = require('mongoose');
 
+const healthCheckItemSchema = new mongoose.Schema({
+  frequency: { type: String, default: '12 Months' },
+  procedure_available: { type: String, default: '' },
+  accountability_defined: { type: String, default: '' },
+  competency_defined: { type: String, default: '' },
+  assurance_defined: { type: String, default: '' },
+  observations: { type: String, default: '' },
+  health_status: { type: String, default: '' },
+  audit_date: { type: String, default: '' },
+  audit_status: { type: String, default: 'Pending' },
+  post_audit_action: { type: String, default: '' },
+  action_by: { type: String, default: '' },
+  target_completion: { type: String, default: '' },
+  remark: { type: String, default: '' }
+}, { _id: false });
+
 const barrierItemSchema = new mongoose.Schema({
   event_name: { type: String, default: '' },
   barrier_type: { type: String, enum: ['cause', 'consequence'], required: true },
@@ -23,6 +39,7 @@ const barrierItemSchema = new mongoose.Schema({
   target_completion: { type: String, default: '' },
   remark: { type: String, default: '' },
   status: { type: String, default: 'Open' },
+  health_checks: [healthCheckItemSchema],
   phaScenarioId: { type: mongoose.Schema.Types.ObjectId, ref: 'Scenario' },
   phaSafeguardKey: { type: String, default: '' }
 }, { timestamps: true });
@@ -94,6 +111,10 @@ const bowTieSchema = new mongoose.Schema({
   riskRating: {
     type: Number,
     default: 0
+  },
+  riskOwnerName: {
+    type: String,
+    default: ''
   },
   barriers: [barrierItemSchema]
 }, { timestamps: true });

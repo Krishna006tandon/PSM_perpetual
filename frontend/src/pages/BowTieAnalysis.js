@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import BowTieTheoryView from '../components/BowTieTheoryView';
 import cytoscape from 'cytoscape';
-import * as XLSX from 'xlsx';
+import { exportBowTieExcel } from '../utils/bowtieExcelExport';
 import { getApiUrl } from '../utils/apiConfig';
 import './BowTieAnalysis.css';
 
@@ -27,6 +27,17 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
     hazardDescription: '',
     riskRating: 6,
     scenarioId: ''
+  });
+
+  // Edit BowTie Event Modal
+  const [isEditEventModalOpen, setIsEditEventModalOpen] = useState(false);
+  const [editBowtieData, setEditBowtieData] = useState({
+    _id: '',
+    eventName: '',
+    section: '',
+    hazardDescription: '',
+    riskRating: 6,
+    riskOwnerName: ''
   });
 
   // Merge BowTie States
@@ -72,6 +83,9 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
 
   // Recommendations table state
   const [recommendationsList, setRecommendationsList] = useState([]);
+
+  // Barrier Health Check table state
+  const [healthCheckList, setHealthCheckList] = useState([]);
 
   // Theory & Methodology Banner state (expanded by default in Hub)
   const [isTheoryBannerExpanded, setIsTheoryBannerExpanded] = useState(true);
@@ -134,6 +148,56 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [study?._id]);
 
+  const buildHealthCheckRows = (bowtie) => {
+    if (!bowtie) return [];
+    const barriers = bowtie.barriers || [];
+    const ordered = [
+      ...barriers.filter(b => b.barrier_type === 'cause'),
+      ...barriers.filter(b => b.barrier_type === 'consequence')
+    ];
+    const rows = [];
+    ordered.forEach(b => {
+      const elements = (b.pb && b.pb.length > 0) ? b.pb : [''];
+      elements.forEach((desc, idx) => {
+        const tag = (b.pb_tag_no && b.pb_tag_no[idx]) ? b.pb_tag_no[idx] : '';
+        const owner = (b.barrier_owner && b.barrier_owner[idx]) ? b.barrier_owner[idx] : '';
+        const saved = (b.health_checks && b.health_checks[idx]) ? b.health_checks[idx] : {};
+        const proc = saved.procedure_available || '';
+        const acct = saved.accountability_defined || '';
+        const comp = saved.competency_defined || '';
+        const assr = saved.assurance_defined || '';
+        const checks = [proc, acct, comp, assr];
+        let health = saved.health_status || '';
+        if (checks.some(v => v === 'N')) health = 'BAD';
+        else if (checks.some(v => v === 'Y')) health = 'Good';
+
+        rows.push({
+          barrierId: b._id,
+          elementIndex: idx,
+          barrier_description: desc || 'Barrier',
+          barrier_tag_no: tag,
+          barrier_owner: owner,
+          preventive_mitigative: b.barrier_type === 'cause' ? 'Preventive' : 'Mitigative',
+          threat_or_consequence_name: b.threat_or_consequence_name || '',
+          frequency: saved.frequency || '12 Months',
+          procedure_available: proc,
+          accountability_defined: acct,
+          competency_defined: comp,
+          assurance_defined: assr,
+          observations: saved.observations || '',
+          health_status: health,
+          audit_date: saved.audit_date || '',
+          audit_status: saved.audit_status || 'Pending',
+          post_audit_action: saved.post_audit_action || '',
+          action_by: saved.action_by || '',
+          target_completion: saved.target_completion || '',
+          remark: saved.remark || ''
+        });
+      });
+    });
+    return rows;
+  };
+
   // Fetch specific bowtie detail
   const loadBowtieDetail = async (id, targetView = 'graph') => {
     try {
@@ -161,6 +225,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
             remark: b.remark || ''
           }));
         setRecommendationsList(recs);
+        setHealthCheckList(buildHealthCheckRows(bowtie));
       }
     } catch (err) {
       console.error('Error loading bowtie detail:', err);
@@ -544,132 +609,9 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
     cyInstance.current.fit(cyInstance.current.elements(), 50);
   };
 
-  // Excel Export matching exact schemas from project_perpectual
+  // Excel Export (Bow-Tie Overview, Color-coded Risk Mapping, Barrier Health Check, Recommendations & Actions)
   const handleExportExcel = (targetBowtie = selectedBowtie) => {
-    if (!targetBowtie) return;
-
-    const wb = XLSX.utils.book_new();
-
-    // 1. Plant Detail
-    const plantRows = [
-      ['Field', 'Value'],
-      ['Study Title', study.title || 'PHA Study'],
-      ['Plant Name', study.plant || ''],
-      ['Study Type', study.studyType || 'HAZOP / PHA'],
-      ['Company Code', study.companyCode || ''],
-      ['Scope', study.scope || ''],
-      ['Objective', study.objective || '']
-    ];
-    const plantWs = XLSX.utils.aoa_to_sheet(plantRows);
-    XLSX.utils.book_append_sheet(wb, plantWs, 'Plant Detail');
-
-    // 2. Scenario Selection
-    const scenarioRows = [
-      ['Sr. No', 'Section', 'Top Scenario', 'Risk Rating'],
-      [1, targetBowtie.section || 'General', targetBowtie.eventName, targetBowtie.riskRating || 0]
-    ];
-    const scenarioWs = XLSX.utils.aoa_to_sheet(scenarioRows);
-    XLSX.utils.book_append_sheet(wb, scenarioWs, 'Scenario Selection');
-
-    // 3. Event Page
-    const eventRows = [
-      ['Event Name', 'Section', 'Hazard Description'],
-      [targetBowtie.eventName, targetBowtie.section || '', targetBowtie.hazardDescription || '']
-    ];
-    const eventWs = XLSX.utils.aoa_to_sheet(eventRows);
-    XLSX.utils.book_append_sheet(wb, eventWs, 'Event Page');
-
-    // 4. Cause Barrier
-    const causeRows = [
-      [
-        'Event Name', 'Threat/Cause', 'PB', 'PB Tag No', 'Barrier Owner',
-        'Escalation Factor', 'Escalation Control', 'Escalation Control Owner',
-        'Available/New', 'Type', 'C', 'P', 'R',
-        'Recommendation', 'C (Rec)', 'P (Rec)', 'R (Rec)'
-      ]
-    ];
-    (targetBowtie.barriers || [])
-      .filter(b => b.barrier_type === 'cause')
-      .forEach(b => {
-        causeRows.push([
-          b.event_name || targetBowtie.eventName,
-          b.threat_or_consequence_name || '',
-          (b.pb || []).join(', '),
-          (b.pb_tag_no || []).join(', '),
-          (b.barrier_owner || []).join(', '),
-          b.escalation_factor || '',
-          b.escalation_control || '',
-          b.escalation_control_owner || '',
-          b.available_new || 'Available',
-          b.type || 'Engg',
-          b.c || 0,
-          b.p || 0,
-          b.r || 0,
-          b.recommendation || '',
-          b.c_rec || 0,
-          b.p_rec || 0,
-          b.r_rec || 0
-        ]);
-      });
-    const causeWs = XLSX.utils.aoa_to_sheet(causeRows);
-    XLSX.utils.book_append_sheet(wb, causeWs, 'Cause Barrier');
-
-    // 5. Consequence Barrier
-    const consRows = [
-      [
-        'Event Name', 'Consequence', 'PB', 'PB Tag No', 'Barrier Owner',
-        'Escalation Factor', 'Escalation Control', 'Escalation Control Owner',
-        'Available/New', 'Type', 'C', 'P', 'R',
-        'Recommendation', 'C (Rec)', 'P (Rec)', 'R (Rec)'
-      ]
-    ];
-    (targetBowtie.barriers || [])
-      .filter(b => b.barrier_type === 'consequence')
-      .forEach(b => {
-        consRows.push([
-          b.event_name || targetBowtie.eventName,
-          b.threat_or_consequence_name || '',
-          (b.pb || []).join(', '),
-          (b.pb_tag_no || []).join(', '),
-          (b.barrier_owner || []).join(', '),
-          b.escalation_factor || '',
-          b.escalation_control || '',
-          b.escalation_control_owner || '',
-          b.available_new || 'Available',
-          b.type || 'Engg',
-          b.c || 0,
-          b.p || 0,
-          b.r || 0,
-          b.recommendation || '',
-          b.c_rec || 0,
-          b.p_rec || 0,
-          b.r_rec || 0
-        ]);
-      });
-    const consWs = XLSX.utils.aoa_to_sheet(consRows);
-    XLSX.utils.book_append_sheet(wb, consWs, 'Consequence Barrier');
-
-    // 6. RM Recommendation
-    const rmRows = [
-      ['Type', 'Event Name', 'Recommendation', 'Action by', 'Target completion', 'Status', 'Remark']
-    ];
-    (targetBowtie.barriers || [])
-      .filter(b => b.recommendation && b.recommendation.trim() !== '')
-      .forEach(b => {
-        rmRows.push([
-          b.barrier_type === 'cause' ? 'Cause Barrier' : 'Consequence Barrier',
-          b.event_name || targetBowtie.eventName,
-          b.recommendation,
-          b.action_by || '',
-          b.target_completion ? b.target_completion.split('T')[0] : '',
-          b.status || 'Open',
-          b.remark || ''
-        ]);
-      });
-    const rmWs = XLSX.utils.aoa_to_sheet(rmRows);
-    XLSX.utils.book_append_sheet(wb, rmWs, 'RM Recommendation');
-
-    XLSX.writeFile(wb, `bowtie-${(targetBowtie.eventName || 'analysis').replace(/\s+/g, '_')}.xlsx`);
+    exportBowTieExcel(targetBowtie, study);
   };
 
   // Create new BowTie
@@ -888,6 +830,86 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
     }
   };
 
+  // Open Edit BowTie Event Modal
+  const openEditEventModal = (bt) => {
+    if (!bt) return;
+    setEditBowtieData({
+      _id: bt._id,
+      eventName: bt.eventName || '',
+      section: bt.section || '',
+      hazardDescription: bt.hazardDescription || '',
+      riskRating: bt.riskRating ?? 6,
+      riskOwnerName: bt.riskOwnerName || ''
+    });
+    setIsEditEventModalOpen(true);
+  };
+
+  // Save BowTie Event updates
+  const handleUpdateBowtieEvent = async (e) => {
+    e.preventDefault();
+    if (!editBowtieData.eventName.trim()) {
+      alert('Top Event Name is required');
+      return;
+    }
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/bowtie/detail/${editBowtieData._id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          eventName: editBowtieData.eventName.trim(),
+          section: editBowtieData.section,
+          hazardDescription: editBowtieData.hazardDescription,
+          riskRating: Number(editBowtieData.riskRating) || 0,
+          riskOwnerName: editBowtieData.riskOwnerName
+        })
+      });
+      if (res.ok) {
+        const { bowtie, graphData: updatedGraph } = await res.json();
+        setIsEditEventModalOpen(false);
+        setBowties(prev => prev.map(b => (b._id === bowtie._id ? { ...b, ...bowtie } : b)));
+        if (selectedBowtie?._id === bowtie._id) {
+          setSelectedBowtie(bowtie);
+          setGraphData(updatedGraph);
+        }
+      } else {
+        const err = await res.json();
+        alert(`Error updating BowTie: ${err.message}`);
+      }
+    } catch (err) {
+      console.error('Error updating bowtie event:', err);
+      alert('Failed to update BowTie event.');
+    }
+  };
+
+  // Save Barrier Health Check updates
+  const handleSaveHealthChecks = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/bowtie/detail/${selectedBowtie._id}/health-check`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ updates: healthCheckList })
+      });
+      if (res.ok) {
+        alert('Barrier Health Check saved successfully!');
+        await loadBowtieDetail(selectedBowtie._id, 'health-check');
+      } else {
+        const err = await res.json();
+        alert(`Error saving Health Check: ${err.message}`);
+      }
+    } catch (err) {
+      console.error('Error updating Barrier Health Check:', err);
+      alert('Failed to save Barrier Health Check.');
+    }
+  };
+
   // Save RM Recommendations updates
   const handleSaveRecommendations = async () => {
     try {
@@ -1053,9 +1075,20 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               <span>🎀</span> BowTie Analysis
             </h2>
             <span className="bowtie-badge">HAZARD VISUALIZATION</span>
-            {selectedBowtie && viewMode !== 'hub' && (
-              <span style={{ fontSize: '14px', color: '#64748b' }}>
+            {selectedBowtie && viewMode !== 'hub' && viewMode !== 'theory' && (
+              <span style={{ fontSize: '14px', color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                 &gt; <strong style={{ color: '#0f172a' }}>{selectedBowtie.eventName}</strong>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="btn-icon-action"
+                    style={{ padding: '3px 8px', fontSize: '12px' }}
+                    title="Edit Top Event Name & Details"
+                    onClick={() => openEditEventModal(selectedBowtie)}
+                  >
+                    ✏️ Edit Event
+                  </button>
+                )}
               </span>
             )}
           </div>
@@ -1360,6 +1393,15 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                                 📥 Excel
                               </button>
                               {canEdit && (
+                                <button
+                                  className="btn-icon-action"
+                                  title="Edit Top Event Name & Details"
+                                  onClick={() => openEditEventModal(bt)}
+                                >
+                                  ✏️
+                                </button>
+                              )}
+                              {canEdit && (
                                 <button 
                                   className="btn-icon-action danger"
                                   title="Delete BowTie"
@@ -1404,6 +1446,12 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                     onClick={() => setViewMode('consequence-barriers')}
                   >
                     🛡️ Consequence Barriers
+                  </button>
+                  <button 
+                    className={`bowtie-nav-tab ${viewMode === 'health-check' ? 'active' : ''}`}
+                    onClick={() => setViewMode('health-check')}
+                  >
+                    🩺 Barrier Health Check
                   </button>
                   <button 
                     className={`bowtie-nav-tab ${viewMode === 'rm-recommendations' ? 'active' : ''}`}
@@ -1601,6 +1649,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('graph')}>📈 Visual Graph</button>
                 <button className="bowtie-nav-tab active">⚡ Cause Barriers</button>
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('consequence-barriers')}>🛡️ Consequence Barriers</button>
+                <button className="bowtie-nav-tab" onClick={() => setViewMode('health-check')}>🩺 Barrier Health Check</button>
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('rm-recommendations')}>📋 RM Recommendations</button>
               </div>
               {canEdit && (
@@ -1674,6 +1723,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('graph')}>📈 Visual Graph</button>
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('cause-barriers')}>⚡ Cause Barriers</button>
                 <button className="bowtie-nav-tab active">🛡️ Consequence Barriers</button>
+                <button className="bowtie-nav-tab" onClick={() => setViewMode('health-check')}>🩺 Barrier Health Check</button>
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('rm-recommendations')}>📋 RM Recommendations</button>
               </div>
               {canEdit && (
@@ -1689,8 +1739,8 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                   <tr>
                     <th>#</th>
                     <th>Consequence</th>
-                    <th>Mitigative Barrier (PB)</th>
-                    <th>PB Tag No</th>
+                    <th>Mitigative Barrier (MB)</th>
+                    <th>MB Tag No</th>
                     <th>Owner</th>
                     <th>C</th>
                     <th>P</th>
@@ -1739,6 +1789,208 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
           </div>
         )}
 
+        {/* ---------------- BARRIER HEALTH CHECK VIEW ---------------- */}
+        {viewMode === 'health-check' && selectedBowtie && (
+          <div className="bowtie-barrier-container">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
+              <div className="bowtie-graph-nav-tabs">
+                <button className="bowtie-nav-tab" onClick={() => setViewMode('graph')}>📈 Visual Graph</button>
+                <button className="bowtie-nav-tab" onClick={() => setViewMode('cause-barriers')}>⚡ Cause Barriers</button>
+                <button className="bowtie-nav-tab" onClick={() => setViewMode('consequence-barriers')}>🛡️ Consequence Barriers</button>
+                <button className="bowtie-nav-tab active">🩺 Barrier Health Check</button>
+                <button className="bowtie-nav-tab" onClick={() => setViewMode('rm-recommendations')}>📋 RM Recommendations</button>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn-bowtie-secondary"
+                  onClick={() => handleExportExcel(selectedBowtie)}
+                  title="Export Excel including Barrier Health Check sheet"
+                >
+                  📊 Export Excel
+                </button>
+                {canEdit && (
+                  <button className="btn-bowtie-success" onClick={handleSaveHealthChecks}>
+                    💾 Save Health Check
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div style={{
+              marginBottom: '12px',
+              padding: '10px 14px',
+              borderRadius: '8px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              fontSize: '12.5px',
+              color: '#475569',
+              display: 'flex',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '10px'
+            }}>
+              <span>
+                <strong>Auto-populated Barriers:</strong> All Preventive (PB) &amp; Mitigative (MB) barriers from this Bow-Tie are listed automatically.
+              </span>
+              <span>
+                <strong>PACA Health Rule:</strong> <span style={{ color: '#dc2626', fontWeight: 700 }}>BAD</span> if any of Procedure / Accountability / Competency / Assurance is <strong>N</strong>, else <span style={{ color: '#16a34a', fontWeight: 700 }}>Good</span>.
+              </span>
+            </div>
+
+            <div className="bowtie-table-card" style={{ margin: 0, overflowX: 'auto' }}>
+              <table className="bowtie-table" style={{ minWidth: '1400px' }}>
+                <thead>
+                  <tr>
+                    <th>SN</th>
+                    <th>Barrier Description</th>
+                    <th>Barrier Tag No</th>
+                    <th>Barrier Owner</th>
+                    <th>Preventive / Mitigative</th>
+                    <th>Frequency</th>
+                    <th>Procedure Available (Y/N)</th>
+                    <th>Accountability Defined (Y/N)</th>
+                    <th>Competency Defined (Y/N)</th>
+                    <th>Assurance Process Defined (Y/N)</th>
+                    <th>Observations / Findings / Gaps</th>
+                    <th>Health (Good/BAD)</th>
+                    <th>Audit Date</th>
+                    <th>Status</th>
+                    <th>Action Identified Post Audit (If BAD)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {healthCheckList.length === 0 ? (
+                    <tr>
+                      <td colSpan="15" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                        No barriers added yet. Add Preventive (Cause) or Mitigative (Consequence) barriers to populate the Health Check sheet automatically.
+                      </td>
+                    </tr>
+                  ) : (
+                    healthCheckList.map((hc, idx) => {
+                      const updateHcField = (field, val) => {
+                        setHealthCheckList(prev => {
+                          const arr = [...prev];
+                          const updated = { ...arr[idx], [field]: val };
+                          const checks = [
+                            updated.procedure_available,
+                            updated.accountability_defined,
+                            updated.competency_defined,
+                            updated.assurance_defined
+                          ];
+                          if (checks.some(v => v === 'N')) updated.health_status = 'BAD';
+                          else if (checks.some(v => v === 'Y')) updated.health_status = 'Good';
+                          else updated.health_status = '';
+                          arr[idx] = updated;
+                          return arr;
+                        });
+                      };
+
+                      return (
+                        <tr key={`${hc.barrierId}-${hc.elementIndex}`}>
+                          <td>{idx + 1}</td>
+                          <td style={{ minWidth: '200px', fontWeight: 500 }}>{hc.barrier_description}</td>
+                          <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{hc.barrier_tag_no || '-'}</td>
+                          <td style={{ minWidth: '110px' }}>{hc.barrier_owner || '-'}</td>
+                          <td>
+                            <span className={`bowtie-count-chip ${hc.preventive_mitigative === 'Preventive' ? 'threat' : 'cons'}`}>
+                              {hc.preventive_mitigative}
+                            </span>
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              className="form-input-styled"
+                              style={{ margin: 0, padding: '5px 8px', width: '105px' }}
+                              value={hc.frequency}
+                              disabled={!canEdit}
+                              placeholder="12 Months"
+                              onChange={(e) => updateHcField('frequency', e.target.value)}
+                            />
+                          </td>
+                          {['procedure_available', 'accountability_defined', 'competency_defined', 'assurance_defined'].map(field => (
+                            <td key={field}>
+                              <select
+                                className="form-select-styled"
+                                style={{ margin: 0, padding: '5px 8px', width: '72px' }}
+                                value={hc[field]}
+                                disabled={!canEdit}
+                                onChange={(e) => updateHcField(field, e.target.value)}
+                              >
+                                <option value="">-</option>
+                                <option value="Y">Y</option>
+                                <option value="N">N</option>
+                              </select>
+                            </td>
+                          ))}
+                          <td>
+                            <input
+                              type="text"
+                              className="form-input-styled"
+                              style={{ margin: 0, padding: '5px 8px', minWidth: '170px' }}
+                              value={hc.observations}
+                              disabled={!canEdit}
+                              placeholder="Observations / gaps..."
+                              onChange={(e) => updateHcField('observations', e.target.value)}
+                            />
+                          </td>
+                          <td>
+                            {hc.health_status === 'BAD' ? (
+                              <span style={{ display: 'inline-block', padding: '3px 10px', borderRadius: '999px', background: '#fee2e2', color: '#dc2626', fontWeight: 700, fontSize: '12px' }}>
+                                BAD
+                              </span>
+                            ) : hc.health_status === 'Good' ? (
+                              <span style={{ display: 'inline-block', padding: '3px 10px', borderRadius: '999px', background: '#dcfce7', color: '#16a34a', fontWeight: 700, fontSize: '12px' }}>
+                                Good
+                              </span>
+                            ) : (
+                              <span style={{ color: '#94a3b8' }}>-</span>
+                            )}
+                          </td>
+                          <td>
+                            <input
+                              type="date"
+                              className="form-input-styled"
+                              style={{ margin: 0, padding: '5px 8px', width: '135px' }}
+                              value={hc.audit_date}
+                              disabled={!canEdit}
+                              onChange={(e) => updateHcField('audit_date', e.target.value)}
+                            />
+                          </td>
+                          <td>
+                            <select
+                              className="form-select-styled"
+                              style={{ margin: 0, padding: '5px 8px', width: '115px' }}
+                              value={hc.audit_status}
+                              disabled={!canEdit}
+                              onChange={(e) => updateHcField('audit_status', e.target.value)}
+                            >
+                              <option value="Pending">Pending</option>
+                              <option value="Ongoing">Ongoing</option>
+                              <option value="Completed">Completed</option>
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              className="form-input-styled"
+                              style={{ margin: 0, padding: '5px 8px', minWidth: '200px' }}
+                              value={hc.post_audit_action}
+                              disabled={!canEdit}
+                              placeholder="Post-audit action..."
+                              onChange={(e) => updateHcField('post_audit_action', e.target.value)}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {/* ---------------- RM RECOMMENDATIONS VIEW ---------------- */}
         {viewMode === 'rm-recommendations' && selectedBowtie && (
           <div className="bowtie-barrier-container">
@@ -1747,6 +1999,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('graph')}>📈 Visual Graph</button>
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('cause-barriers')}>⚡ Cause Barriers</button>
                 <button className="bowtie-nav-tab" onClick={() => setViewMode('consequence-barriers')}>🛡️ Consequence Barriers</button>
+                <button className="bowtie-nav-tab" onClick={() => setViewMode('health-check')}>🩺 Barrier Health Check</button>
                 <button className="bowtie-nav-tab active">📋 RM Recommendations</button>
               </div>
               {canEdit && (
@@ -2108,6 +2361,82 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
           </div>
         )}
 
+        {/* ---------------- EDIT BOWTIE EVENT MODAL ---------------- */}
+        {isEditEventModalOpen && (
+          <div className="bowtie-modal-overlay" onClick={() => setIsEditEventModalOpen(false)}>
+            <div className="bowtie-modal-content" onClick={(e) => e.stopPropagation()}>
+              <h3 style={{ margin: '0 0 16px 0', color: '#1e3a8a', fontSize: '20px' }}>
+                ✏️ Edit BowTie Event Details
+              </h3>
+
+              <form onSubmit={handleUpdateBowtieEvent}>
+                <label className="form-label-styled">Top Event Name *</label>
+                <input
+                  type="text"
+                  className="form-input-styled"
+                  placeholder="e.g. Run-away reaction in R-202"
+                  value={editBowtieData.eventName}
+                  onChange={(e) => setEditBowtieData(prev => ({ ...prev, eventName: e.target.value }))}
+                  required
+                />
+
+                <div className="form-row-2">
+                  <div>
+                    <label className="form-label-styled">Section / Unit</label>
+                    <input
+                      type="text"
+                      className="form-input-styled"
+                      placeholder="e.g. Node 1 / Unit 200"
+                      value={editBowtieData.section}
+                      onChange={(e) => setEditBowtieData(prev => ({ ...prev, section: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label-styled">Initial Risk Rating</label>
+                    <input
+                      type="number"
+                      className="form-input-styled"
+                      value={editBowtieData.riskRating}
+                      onChange={(e) => setEditBowtieData(prev => ({ ...prev, riskRating: e.target.value }))}
+                    />
+                  </div>
+                </div>
+
+                <label className="form-label-styled">Risk Owner Name</label>
+                <input
+                  type="text"
+                  className="form-input-styled"
+                  placeholder="e.g. Mr. Ranjeet Kumar"
+                  value={editBowtieData.riskOwnerName}
+                  onChange={(e) => setEditBowtieData(prev => ({ ...prev, riskOwnerName: e.target.value }))}
+                />
+
+                <label className="form-label-styled">Hazard Description</label>
+                <textarea
+                  className="form-textarea-styled"
+                  rows="3"
+                  placeholder="Describe the hazard or deviation..."
+                  value={editBowtieData.hazardDescription}
+                  onChange={(e) => setEditBowtieData(prev => ({ ...prev, hazardDescription: e.target.value }))}
+                />
+
+                <div className="bowtie-modal-footer">
+                  <button
+                    type="button"
+                    className="btn-bowtie-secondary"
+                    onClick={() => setIsEditEventModalOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-bowtie-primary">
+                    Save Changes
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {/* ---------------- BARRIER ADD/EDIT MODAL ---------------- */}
         {isBarrierModalOpen && (
           <div className="bowtie-modal-overlay" onClick={() => setIsBarrierModalOpen(false)}>
@@ -2154,8 +2483,8 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                   <table className="barrier-subtable">
                     <thead>
                       <tr>
-                        <th>Preventive / Mitigative Barrier (PB)</th>
-                        <th>PB Tag No</th>
+                        <th>{barrierForm.barrier_type === 'cause' ? 'Preventive Barrier (PB)' : 'Mitigative Barrier (MB)'}</th>
+                        <th>{barrierForm.barrier_type === 'cause' ? 'PB Tag No' : 'MB Tag No'}</th>
                         <th>Barrier Owner</th>
                         <th></th>
                       </tr>
@@ -2168,7 +2497,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                               type="text" 
                               className="form-input-styled" 
                               style={{ margin: 0, padding: '6px 8px' }}
-                              placeholder="Barrier Name..."
+                              placeholder={barrierForm.barrier_type === 'cause' ? 'Preventive Barrier Name...' : 'Mitigative Barrier Name...'}
                               value={barrierForm.pb[i] || ''}
                               onChange={(e) => updatePbField(i, 'pb', e.target.value)}
                             />
@@ -2178,7 +2507,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                               type="text" 
                               className="form-input-styled" 
                               style={{ margin: 0, padding: '6px 8px' }}
-                              placeholder="Tag No" data-spellcheck="false"
+                              placeholder={barrierForm.barrier_type === 'cause' ? 'PB Tag No' : 'MB Tag No'} data-spellcheck="false"
                               value={barrierForm.pb_tag_no[i] || ''}
                               onChange={(e) => updatePbField(i, 'pb_tag_no', e.target.value)}
                             />

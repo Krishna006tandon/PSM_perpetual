@@ -361,17 +361,24 @@ router.get('/detail/:id', async (req, res) => {
 // 4. PUT update BowTie general info
 router.put('/detail/:id', async (req, res) => {
   try {
-    const { eventName, section, hazardDescription, riskRating } = req.body;
+    const { eventName, section, hazardDescription, riskRating, riskOwnerName } = req.body;
     const bowtie = await BowTie.findById(req.params.id);
 
     if (!bowtie) {
       return res.status(404).json({ message: 'BowTie analysis not found' });
     }
 
-    if (eventName) bowtie.eventName = eventName.trim();
+    if (eventName && eventName.trim()) {
+      const trimmed = eventName.trim();
+      bowtie.eventName = trimmed;
+      (bowtie.barriers || []).forEach(b => {
+        b.event_name = trimmed;
+      });
+    }
     if (section !== undefined) bowtie.section = section;
     if (hazardDescription !== undefined) bowtie.hazardDescription = hazardDescription;
     if (riskRating !== undefined) bowtie.riskRating = Number(riskRating);
+    if (riskOwnerName !== undefined) bowtie.riskOwnerName = riskOwnerName;
 
     await bowtie.save();
     const graphData = formatGraphData(bowtie);
@@ -538,6 +545,69 @@ router.put('/detail/:id/rm-recommendations', async (req, res) => {
     res.json({ message: 'Recommendations updated successfully', bowtie });
   } catch (err) {
     console.error('Error updating RM recommendations:', err);
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// 8b. PUT bulk update Barrier Health Check
+router.put('/detail/:id/health-check', async (req, res) => {
+  try {
+    const bowtie = await BowTie.findById(req.params.id);
+    if (!bowtie) {
+      return res.status(404).json({ message: 'BowTie analysis not found' });
+    }
+
+    const { updates = [] } = req.body;
+
+    updates.forEach(u => {
+      const b = bowtie.barriers.id(u.barrierId);
+      if (!b) return;
+      const idx = Number(u.elementIndex) || 0;
+      if (!Array.isArray(b.health_checks)) {
+        b.health_checks = [];
+      }
+      while (b.health_checks.length <= idx) {
+        b.health_checks.push({});
+      }
+
+      const current = b.health_checks[idx] ? b.health_checks[idx].toObject?.() || { ...b.health_checks[idx] } : {};
+      const next = {
+        ...current,
+        frequency: u.frequency !== undefined ? u.frequency : (current.frequency || '12 Months'),
+        procedure_available: u.procedure_available !== undefined ? u.procedure_available : (current.procedure_available || ''),
+        accountability_defined: u.accountability_defined !== undefined ? u.accountability_defined : (current.accountability_defined || ''),
+        competency_defined: u.competency_defined !== undefined ? u.competency_defined : (current.competency_defined || ''),
+        assurance_defined: u.assurance_defined !== undefined ? u.assurance_defined : (current.assurance_defined || ''),
+        observations: u.observations !== undefined ? u.observations : (current.observations || ''),
+        audit_date: u.audit_date !== undefined ? u.audit_date : (current.audit_date || ''),
+        audit_status: u.audit_status !== undefined ? u.audit_status : (current.audit_status || 'Pending'),
+        post_audit_action: u.post_audit_action !== undefined ? u.post_audit_action : (current.post_audit_action || ''),
+        action_by: u.action_by !== undefined ? u.action_by : (current.action_by || ''),
+        target_completion: u.target_completion !== undefined ? u.target_completion : (current.target_completion || ''),
+        remark: u.remark !== undefined ? u.remark : (current.remark || '')
+      };
+
+      const checks = [
+        next.procedure_available,
+        next.accountability_defined,
+        next.competency_defined,
+        next.assurance_defined
+      ];
+      if (checks.some(v => v === 'N')) {
+        next.health_status = 'BAD';
+      } else if (checks.some(v => v === 'Y')) {
+        next.health_status = 'Good';
+      } else {
+        next.health_status = u.health_status || '';
+      }
+
+      b.health_checks[idx] = next;
+    });
+
+    await bowtie.save();
+    res.json({ message: 'Barrier Health Check updated successfully', bowtie });
+  } catch (err) {
+    console.error('Error updating Barrier Health Check:', err);
     res.status(500).json({ message: err.message });
   }
 });

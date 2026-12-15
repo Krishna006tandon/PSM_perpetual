@@ -103,10 +103,11 @@ router.post('/:studyId/marked-pids', uploadMarkedPid.array('files', 20), async (
       return res.status(404).json({ message: 'Study not found' });
     }
 
-    const { title = '', nodeNumber = '', pidNumber = '' } = req.body || {};
+    const { title = '', nodeNumber = '', pidNumber = '', nodeId = '' } = req.body || {};
     const uploadedBy = req.user?.name || req.user?.email || '';
 
     const newEntries = req.files.map((file) => ({
+      ...(nodeId ? { nodeId } : {}),
       title: title.trim() || file.originalname.replace(/\.[^/.]+$/, ''),
       nodeNumber: nodeNumber.trim(),
       pidNumber: pidNumber.trim(),

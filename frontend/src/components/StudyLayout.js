@@ -75,7 +75,8 @@ const STUDY_NAV_ITEMS = [
   { id: 'recommendations', label: 'RECOMMENDATIONS', icon: ICONS.recommendations, subItems: [] },
   { id: 'check-lists', label: 'PARKING CHECKLIST', icon: ICONS.checklists, subItems: [] },
   { id: 'action-tracking', label: 'ACTION TRACKING', icon: ICONS.action, subItems: [] },
-  { id: 'risk-criteria', label: 'RISK CRITERIA', icon: ICONS.risk, subItems: [] }
+  { id: 'risk-criteria', label: 'RISK CRITERIA', icon: ICONS.risk, subItems: [] },
+  { id: 'hazop-report', label: 'HAZOP REPORT', icon: '📑', subItems: [] }
 ];
 
 const StudyLayout = ({ activeTab, onBack, onNavigate, theme, toggleTheme, userFeatures, children }) => {

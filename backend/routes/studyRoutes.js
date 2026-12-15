@@ -1,9 +1,13 @@
 const express = require('express');
 const router = express.Router();
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
 const Study = require('../models/Study');
 const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
 const { requireStudyEditor, requireAdmin, requireNotActionOwner, isAdminRole } = require('../middleware/roleAuth');
+const { buildHazopReportData, buildAttachment10PdfBuffer } = require('../services/hazopReportService');
 const {
   exportStudyBackupData,
   importStudyBackupData,
@@ -11,6 +15,22 @@ const {
   importBackupChunk,
   deleteStudyCascade
 } = require('../services/studyBackupService');
+
+// Multer storage for Client Logo uploads
+const clientLogoStorage = multer.diskStorage({
+  destination: function (req, file, cb) {
+    const dir = path.join(__dirname, '..', 'uploads', 'client-logos');
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    cb(null, dir);
+  },
+  filename: function (req, file, cb) {
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+    cb(null, uniqueSuffix + path.extname(file.originalname));
+  }
+});
+const uploadClientLogo = multer({ storage: clientLogoStorage });
 
 // Apply auth middleware to all study routes
 router.use(auth);
@@ -465,6 +485,111 @@ router.post('/:id/revisions', async (req, res) => {
     res.json(inserted);
   } catch (err) {
     res.status(400).json({ message: err.message });
+  }
+});
+
+// POST upload Client Logo for Study Report header & cover
+router.post('/:id/client-logo', checkStudyAccess, uploadClientLogo.single('logo'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ message: 'No logo file uploaded' });
+    }
+
+    const study = await Study.findById(req.params.id);
+    if (!study) {
+      return res.status(404).json({ message: 'Study not found' });
+    }
+
+    // Delete old client logo if present
+    if (study.clientLogoPath) {
+      const oldPath = path.join(__dirname, '..', study.clientLogoPath.replace(/^\//, ''));
+      if (fs.existsSync(oldPath)) {
+        try { fs.unlinkSync(oldPath); } catch (e) {}
+      }
+    }
+
+    study.clientLogoPath = `/uploads/client-logos/${req.file.filename}`;
+    await study.save();
+
+    res.json({ clientLogoPath: study.clientLogoPath, study });
+  } catch (err) {
+    console.error('Error uploading client logo:', err);
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// PUT update study report configuration & narrative fields
+router.put('/:id/report-config', checkStudyAccess, async (req, res) => {
+  try {
+    const {
+      reportConfig,
+      clientName,
+      siteLocation,
+      facility,
+      plantUnit,
+      scope,
+      objective,
+      executiveSummary
+    } = req.body || {};
+
+    const updateDoc = { lastAccessed: new Date() };
+    if (reportConfig && typeof reportConfig === 'object') {
+      updateDoc.reportConfig = reportConfig;
+    }
+    if (clientName !== undefined) updateDoc.clientName = clientName;
+    if (siteLocation !== undefined) updateDoc.siteLocation = siteLocation;
+    if (facility !== undefined) updateDoc.facility = facility;
+    if (plantUnit !== undefined) updateDoc.plantUnit = plantUnit;
+    if (scope !== undefined) updateDoc.scope = scope;
+    if (objective !== undefined) updateDoc.objective = objective;
+    if (executiveSummary !== undefined) updateDoc.executiveSummary = executiveSummary;
+
+    const updated = await Study.findByIdAndUpdate(
+      req.params.id,
+      { $set: updateDoc },
+      { returnDocument: 'after', runValidators: true }
+    );
+
+    if (!updated) {
+      return res.status(404).json({ message: 'Study not found' });
+    }
+    res.json(updated);
+  } catch (err) {
+    console.error('Error saving report config:', err);
+    res.status(400).json({ message: err.message });
+  }
+});
+
+// GET aggregated HAZOP Report data for a study
+router.get('/:id/report-data', checkStudyAccess, async (req, res) => {
+  try {
+    const reportData = await buildHazopReportData(req.params.id);
+    if (!reportData) {
+      return res.status(404).json({ message: 'Study not found' });
+    }
+    res.json(reportData);
+  } catch (err) {
+    console.error('Error building HAZOP report data:', err);
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// GET compiled full-page Attachment 10 (Node Marked P&IDs) PDF
+router.get('/:id/attachment-10-pdf', checkStudyAccess, async (req, res) => {
+  try {
+    const result = await buildAttachment10PdfBuffer(req.params.id);
+    if (!result) {
+      return res.status(404).json({ message: 'Study not found' });
+    }
+    if (result.empty) {
+      return res.status(404).json({ message: 'No Node Marked P&IDs uploaded yet.' });
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="Attachment_10_Node_Marked_PIDs.pdf"');
+    res.send(result.buffer);
+  } catch (err) {
+    console.error('Error building Attachment 10 PDF:', err);
+    res.status(500).json({ message: err.message });
   }
 });
 

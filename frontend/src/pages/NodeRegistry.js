@@ -69,6 +69,11 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   const [pidNumber, setPidNumber] = useState('');
   const [selectedPidFiles, setSelectedPidFiles] = useState([]);
   const [uploadingPid, setUploadingPid] = useState(false);
+  const [rowPidModalNode, setRowPidModalNode] = useState(null); // { node, nodeNumber }
+  const [rowPidNo, setRowPidNo] = useState('');
+  const [rowPidTitle, setRowPidTitle] = useState('');
+  const [rowPidFiles, setRowPidFiles] = useState([]);
+  const [rowPidError, setRowPidError] = useState('');
   const [pidError, setPidError] = useState('');
   const pidFileInputRef = useRef(null);
 
@@ -453,6 +458,48 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     }
   };
 
+  const openRowPidModal = (node, index) => {
+    setRowPidModalNode({ node, nodeNumber: String(node.nodeNumber || index + 1) });
+    setRowPidNo('');
+    setRowPidTitle('');
+    setRowPidFiles([]);
+    setRowPidError('');
+  };
+
+  const handleRowMarkedPidSubmit = async (e) => {
+    e.preventDefault();
+    if (!rowPidModalNode) return;
+    if (!rowPidFiles || rowPidFiles.length === 0) {
+      setRowPidError('Please select one or more P&ID files (PDF or image).');
+      return;
+    }
+    setUploadingPid(true);
+    setRowPidError('');
+    try {
+      const token = localStorage.getItem('token');
+      const formData = new FormData();
+      Array.from(rowPidFiles).forEach((file) => formData.append('files', file));
+      formData.append('nodeId', rowPidModalNode.node._id);
+      formData.append('nodeNumber', rowPidModalNode.nodeNumber);
+      if (rowPidNo.trim()) formData.append('pidNumber', rowPidNo.trim());
+      if (rowPidTitle.trim()) formData.append('title', rowPidTitle.trim());
+
+      const res = await fetch(`${API_BASE}/api/nodes/${study._id}/marked-pids`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` },
+        body: formData
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Upload failed');
+      setMarkedPids(Array.isArray(data) ? data : []);
+      setRowPidModalNode(null);
+    } catch (err) {
+      setRowPidError(err.message || 'Upload failed');
+    } finally {
+      setUploadingPid(false);
+    }
+  };
+
   const handleExport = () => {
     const headers = ['#', 'DESCRIPTION', 'INTENTION', 'BOUNDARY', 'EQ. COUNT'];
     const csvRows = [headers.join(',')];
@@ -688,6 +735,7 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                 <th className="col-boundary">BOUNDARY</th>
                 <th className="col-eq-count">EQ. COUNT</th>
                 {columns.map(col => <th key={col.id} className="col-custom">{col.label}</th>)}
+                <th className="col-marked-pid" style={{ minWidth: '195px' }}>NODE MARKED P&amp;ID</th>
                 {canEdit && <th className="col-actions" style={{ minWidth: '80px' }}>ACTIONS</th>}
               </tr>
             </thead>
@@ -747,6 +795,47 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                       {renderCustomCell(node, col)}
                     </td>
                   ))}
+                  <td className="col-marked-pid" onClick={(e) => e.stopPropagation()}>
+                    <div className="row-pid-cell">
+                      {markedPids
+                        .filter(p =>
+                          (p.nodeId && String(p.nodeId) === String(node._id)) ||
+                          (!p.nodeId && p.nodeNumber && String(p.nodeNumber).split(/[,\s]+/).includes(String(node.nodeNumber || index + 1)))
+                        )
+                        .map(pid => (
+                          <div key={pid._id} className="row-pid-chip">
+                            <a
+                              href={`${API_BASE}${pid.attachmentPath}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="row-pid-link"
+                              title={[pid.pidNumber, pid.title, pid.originalFileName].filter(Boolean).join(' — ')}
+                            >
+                              📄 {pid.pidNumber ? `${pid.pidNumber} (${pid.title || pid.originalFileName})` : (pid.title || pid.originalFileName)}
+                            </a>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                className="row-pid-del"
+                                onClick={() => handleDeleteMarkedPid(pid._id)}
+                                title="Remove P&ID"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="row-pid-upload-btn"
+                          onClick={() => openRowPidModal(node, index)}
+                        >
+                          ⬆ Upload P&amp;ID
+                        </button>
+                      )}
+                    </div>
+                  </td>
                   {canEdit && (
                     <td className="col-actions" style={{textAlign: 'center', verticalAlign: 'middle', whiteSpace: 'nowrap'}}>
                       <button 
@@ -794,6 +883,69 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           }} 
           onSuccess={handleAddNodeSuccess} 
         />
+      )}
+
+      {rowPidModalNode && (
+        <div className="row-pid-modal-overlay" onClick={() => setRowPidModalNode(null)}>
+          <div className="row-pid-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="row-pid-modal-header">
+              <h3>📐 Upload Node Marked P&amp;ID — Node {rowPidModalNode.nodeNumber}</h3>
+              <button
+                type="button"
+                className="pid-panel-close"
+                onClick={() => setRowPidModalNode(null)}
+              >
+                ✕
+              </button>
+            </div>
+            <p className="row-pid-modal-sub">
+              {rowPidModalNode.node.description || 'Selected Node'}
+            </p>
+            <form onSubmit={handleRowMarkedPidSubmit} className="row-pid-modal-form">
+              <label>P&amp;ID No.</label>
+              <input
+                type="text"
+                className="pid-input"
+                placeholder="e.g. GFL-DJB-FSB-PID-5201A"
+                value={rowPidNo}
+                onChange={(e) => setRowPidNo(e.target.value)}
+              />
+              <label>Title / Description (optional)</label>
+              <input
+                type="text"
+                className="pid-input"
+                placeholder="e.g. Reaction Section Sheet 1"
+                value={rowPidTitle}
+                onChange={(e) => setRowPidTitle(e.target.value)}
+              />
+              <label>Select P&amp;ID File(s) (PDF / PNG / JPG)</label>
+              <input
+                type="file"
+                accept=".pdf,image/*"
+                multiple
+                onChange={(e) => setRowPidFiles(Array.from(e.target.files || []))}
+                className="pid-file-input"
+              />
+              {rowPidError && <div className="pid-error-msg">{rowPidError}</div>}
+              <div className="row-pid-modal-footer">
+                <button
+                  type="button"
+                  className="pid-panel-close"
+                  onClick={() => setRowPidModalNode(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-upload-pid"
+                  disabled={uploadingPid}
+                >
+                  {uploadingPid ? 'Uploading...' : '⬆ Upload P&ID'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
     </StudyLayout>

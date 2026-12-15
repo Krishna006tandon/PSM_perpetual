@@ -60,6 +60,7 @@ const studySchema = new mongoose.Schema({
     order: { type: Number, default: 0 }
   }],
   nodeMarkedPids: [{
+    nodeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Node' },
     title: { type: String, default: '' },
     nodeNumber: { type: String, default: '' },
     pidNumber: { type: String, default: '' },
@@ -70,6 +71,32 @@ const studySchema = new mongoose.Schema({
     uploadedBy: { type: String, default: '' },
     uploadedAt: { type: Date, default: Date.now }
   }],
+  clientLogoPath: {
+    type: String,
+    default: ''
+  },
+  reportConfig: {
+    documentNo: { type: String, default: '' },
+    revisionNo: { type: String, default: 'Rev. 00' },
+    documentStatus: { type: String, default: 'Draft HAZOP Report' },
+    reportDate: { type: String, default: '' },
+    preparedBy: { type: String, default: '' },
+    reviewedBy: { type: String, default: '' },
+    approvedBy: { type: String, default: '' },
+    reasonForIssue: { type: String, default: 'Issued for Client Review' },
+    clientIntro: { type: String, default: '' },
+    perpetualIntro: { type: String, default: '' },
+    studyBackground: { type: String, default: '' },
+    reportPurpose: { type: String, default: '' },
+    processDescription: { type: String, default: '' },
+    conclusionsText: { type: String, default: '' },
+    referencesText: { type: String, default: '' },
+    disclaimerText: { type: String, default: '' },
+    workshopVenue: { type: String, default: '' },
+    systemsCovered: { type: String, default: '' },
+    softwareUsed: { type: String, default: 'PS-MagnaShield' },
+    copyrightText: { type: String, default: 'Copyright © Perpetual Solutions 2026-27' }
+  },
   lastAccessed: {
     type: Date,
     default: Date.now,

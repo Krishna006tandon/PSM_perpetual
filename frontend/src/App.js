@@ -22,6 +22,7 @@ import MocDashboard from './pages/MocDashboard';
 import ResetPassword from './pages/ResetPassword';
 import RecommendationsHub from './pages/RecommendationsHub';
 import BowTieAnalysis from './pages/BowTieAnalysis';
+import HazopReportBuilder from './pages/HazopReportBuilder';
 import Settings from './pages/Settings';
 import IncidentDashboard from './pages/IncidentDashboard';
 import AnalyticsDashboard from './pages/AnalyticsDashboard';
@@ -233,6 +234,20 @@ function App() {
           <StudyOverview 
             study={activeStudy} 
             canEdit={canEditStudy} 
+            onBack={() => handleStudyNav('pha')}
+            onNavigate={handleStudyNav}
+            theme={theme}
+            toggleTheme={toggleTheme}
+            onUpdate={setActiveStudy}
+          />
+        );
+      }
+
+      if (studyTab === 'hazop-report') {
+        return (
+          <HazopReportBuilder
+            study={activeStudy}
+            canEdit={canEditStudy}
             onBack={() => handleStudyNav('pha')}
             onNavigate={handleStudyNav}
             theme={theme}

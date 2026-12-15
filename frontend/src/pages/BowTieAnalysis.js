@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
+import BowTieTheoryView from '../components/BowTieTheoryView';
 import cytoscape from 'cytoscape';
 import * as XLSX from 'xlsx';
 import { getApiUrl } from '../utils/apiConfig';
@@ -71,6 +72,9 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
 
   // Recommendations table state
   const [recommendationsList, setRecommendationsList] = useState([]);
+
+  // Theory & Methodology Banner state (expanded by default in Hub)
+  const [isTheoryBannerExpanded, setIsTheoryBannerExpanded] = useState(true);
 
   // Cytoscape ref
   const cyRef = useRef(null);
@@ -1056,6 +1060,14 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
             )}
           </div>
           <div className="bowtie-header-right">
+            <button
+              type="button"
+              className={viewMode === 'theory' ? 'btn-bowtie-primary' : 'btn-bowtie-secondary'}
+              onClick={() => setViewMode(viewMode === 'theory' ? 'hub' : 'theory')}
+              title="Open full-page Bow-Tie Analysis theory, core elements, and worksheet structure"
+            >
+              📖 Bow-Tie Theory
+            </button>
             {viewMode !== 'hub' && (
               <button 
                 className="btn-bowtie-secondary" 
@@ -1111,6 +1123,75 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                   <div className="label">High Risk Barriers</div>
                 </div>
               </div>
+            </div>
+
+            {/* Collapsible Methodology & Theory Banner */}
+            <div className="bowtie-theory-banner">
+              <div
+                className="bowtie-theory-banner-head"
+                onClick={() => setIsTheoryBannerExpanded(prev => !prev)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsTheoryBannerExpanded(prev => !prev);
+                  }
+                }}
+              >
+                <div className="bowtie-theory-banner-title">
+                  <span>📖</span>
+                  <span>Bow-Tie Methodology &amp; Framework</span>
+                  <span className="bowtie-theory-banner-sub">
+                    — Combines Fault Tree &amp; Event Tree analysis to visualize proactive and reactive safeguards
+                  </span>
+                </div>
+                <div className="bowtie-theory-banner-actions">
+                  <button
+                    type="button"
+                    className="btn-bowtie-secondary"
+                    style={{ padding: '5px 12px', fontSize: '12px' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setViewMode('theory');
+                    }}
+                  >
+                    Open Full-Page Theory →
+                  </button>
+                  <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>
+                    {isTheoryBannerExpanded ? '▲ Hide' : '▼ Read'}
+                  </span>
+                </div>
+              </div>
+
+              {isTheoryBannerExpanded && (
+                <div className="bowtie-theory-banner-body">
+                  <p>
+                    Bow-Tie Analysis is a visual risk assessment method that unites{' '}
+                    <strong>Fault Tree Analysis (FTA)</strong> and{' '}
+                    <strong>Event Tree Analysis (ETA)</strong> around a central{' '}
+                    <strong>Top Event</strong> (loss of hazard control). The left wing maps{' '}
+                    <strong>Threats</strong> and <strong>Preventive Barriers</strong> (proactive
+                    controls), while the right wing maps <strong>Mitigative Barriers</strong>{' '}
+                    (reactive controls) and potential <strong>Consequences</strong>.
+                  </p>
+                  <p>
+                    It is especially valuable for managing <strong>Major Accident Hazards (MAHs)</strong>,
+                    identifying <strong>Safety Critical Equipment (SCE)</strong> and{' '}
+                    <strong>Safety Critical Tasks (SCT)</strong>, tracking{' '}
+                    <strong>Barrier Degradation Factors</strong>, and linking barrier assurance
+                    directly to PHA, LOPA, Mechanical Integrity, Emergency Response, and MOC.
+                  </p>
+                  <div className="bowtie-theory-quick-pills">
+                    <span className="bowtie-theory-quick-pill">1. Hazard (Source of Harm)</span>
+                    <span className="bowtie-theory-quick-pill">2. Top Event (Knot / Loss of Control)</span>
+                    <span className="bowtie-theory-quick-pill">3. Threats (Left Wing)</span>
+                    <span className="bowtie-theory-quick-pill">4. Preventive Barriers (Proactive)</span>
+                    <span className="bowtie-theory-quick-pill">5. Mitigative Barriers (Reactive)</span>
+                    <span className="bowtie-theory-quick-pill">6. Consequences (Right Wing)</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Hub Search & Action Bar */}
@@ -2269,6 +2350,11 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               </form>
             </div>
           </div>
+        )}
+
+        {/* ---------------- FULL-PAGE THEORY VIEW ---------------- */}
+        {viewMode === 'theory' && (
+          <BowTieTheoryView onBackToHub={() => setViewMode('hub')} />
         )}
 
       </div>

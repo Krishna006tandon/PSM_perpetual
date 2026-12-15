@@ -1,0 +1,377 @@
+/* BowTieTheoryView.css - Full-page Bow-Tie Methodology & Theory View */
+
+.bowtie-theory-page {
+  padding: 24px 28px 40px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 1360px;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.bowtie-theory-hero {
+  background: linear-gradient(135deg, #eff6ff 0%, #ffffff 65%, #fff7ed 100%);
+  border: 1px solid var(--divider, #dbeafe);
+  border-left: 5px solid #2563eb;
+  border-radius: 14px;
+  padding: 24px 28px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.bowtie-theory-hero-text {
+  flex: 1;
+}
+
+.bowtie-theory-kicker {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: #1d4ed8;
+  background: #dbeafe;
+  padding: 4px 10px;
+  border-radius: 999px;
+  margin-bottom: 10px;
+}
+
+.bowtie-theory-hero h1 {
+  margin: 0 0 12px 0;
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--text-primary, #0f172a);
+}
+
+.bowtie-theory-hero p {
+  margin: 0 0 10px 0;
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--text-secondary, #334155);
+}
+
+.bowtie-theory-hero p:last-child {
+  margin-bottom: 0;
+}
+
+.bowtie-theory-hero-actions {
+  flex-shrink: 0;
+}
+
+.bowtie-theory-card {
+  background: var(--bg-paper, #ffffff);
+  border: 1px solid var(--divider, #e2e8f0);
+  border-radius: 14px;
+  padding: 22px 26px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+}
+
+.bowtie-theory-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--divider, #f1f5f9);
+}
+
+.bowtie-theory-card-header h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--primary-main, #1e3a8a);
+}
+
+.bowtie-theory-card-header span {
+  font-size: 12.5px;
+  color: var(--text-secondary, #64748b);
+}
+
+/* Diagram */
+.bowtie-diagram-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px 18px 10px 18px;
+}
+
+.bowtie-cy-preview-bg {
+  background-color: #f8fafc;
+  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.bowtie-diagram-wings-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  margin-bottom: 6px;
+  padding: 0 12px;
+}
+
+.wing-prev { color: #2563eb; }
+.wing-rec { color: #6d28d9; }
+
+.bowtie-theory-svg {
+  width: 100%;
+  max-height: 390px;
+  height: auto;
+  display: block;
+}
+
+/* Core Elements Full-Page Grid */
+.bowtie-elements-grid-full {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.bowtie-element-card {
+  border-radius: 10px;
+  padding: 14px 16px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.bowtie-element-card.amber { border-left: 4px solid #eab308; }
+.bowtie-element-card.red { border-left: 4px solid #dc2626; }
+.bowtie-element-card.blue { border-left: 4px solid #2563eb; }
+.bowtie-element-card.cyan { border-left: 4px solid #0891b2; }
+.bowtie-element-card.rose { border-left: 4px solid #e11d48; }
+.bowtie-element-card.orange { border-left: 4px solid #ea580c; }
+
+.bowtie-element-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.bowtie-element-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.bowtie-element-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.bowtie-element-pos {
+  font-size: 11.5px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.bowtie-element-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #475569;
+}
+
+.bowtie-assurance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.bowtie-assurance-item {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.bowtie-assurance-item h4 {
+  margin: 0 0 6px 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #92400e;
+}
+
+.bowtie-assurance-item p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #78350f;
+}
+
+/* Worksheet Tables */
+.bowtie-worksheet-tables {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .bowtie-worksheet-tables {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bowtie-ws-subtitle {
+  margin: 0 0 8px 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #334155;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.bowtie-ws-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  border: 1px solid #cbd5e1;
+}
+
+.bowtie-ws-table th {
+  background: #f1f5f9;
+  color: #0f172a;
+  font-weight: 700;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+}
+
+.bowtie-ws-table td {
+  padding: 7px 10px;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+}
+
+.bowtie-ws-table td.ws-muted {
+  color: #94a3b8;
+  font-style: italic;
+}
+
+/* Lifecycle Grid */
+.bowtie-theory-lead {
+  margin: 0 0 14px 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text-secondary, #334155);
+}
+
+.bowtie-lifecycle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.bowtie-lifecycle-card {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.bowtie-lifecycle-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #065f46;
+  margin-bottom: 4px;
+}
+
+.bowtie-lifecycle-detail {
+  font-size: 12px;
+  color: #047857;
+  line-height: 1.45;
+}
+
+/* Hub Expanded Theory Banner */
+.bowtie-theory-banner {
+  margin: 12px 28px 4px 28px;
+  background: var(--bg-paper, #ffffff);
+  border: 1px solid var(--divider, #dbeafe);
+  border-left: 4px solid #2563eb;
+  border-radius: 12px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+.bowtie-theory-banner-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.bowtie-theory-banner-head:hover {
+  background: #f8fafc;
+}
+
+.bowtie-theory-banner-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary, #0f172a);
+}
+
+.bowtie-theory-banner-sub {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--text-secondary, #64748b);
+}
+
+.bowtie-theory-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.bowtie-theory-banner-body {
+  padding: 0 18px 14px 18px;
+  border-top: 1px solid #f1f5f9;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary, #334155);
+}
+
+.bowtie-theory-banner-body p {
+  margin: 10px 0 8px 0;
+}
+
+.bowtie-theory-quick-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.bowtie-theory-quick-pill {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #1e293b;
+  font-weight: 500;
+}

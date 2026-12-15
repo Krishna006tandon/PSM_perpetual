@@ -59,6 +59,17 @@ const studySchema = new mongoose.Schema({
     customData: { type: Map, of: mongoose.Schema.Types.Mixed, default: {} },
     order: { type: Number, default: 0 }
   }],
+  nodeMarkedPids: [{
+    title: { type: String, default: '' },
+    nodeNumber: { type: String, default: '' },
+    pidNumber: { type: String, default: '' },
+    attachmentPath: { type: String, required: true },
+    originalFileName: { type: String, default: '' },
+    mimeType: { type: String, default: '' },
+    fileSize: { type: Number, default: 0 },
+    uploadedBy: { type: String, default: '' },
+    uploadedAt: { type: Date, default: Date.now }
+  }],
   lastAccessed: {
     type: Date,
     default: Date.now,

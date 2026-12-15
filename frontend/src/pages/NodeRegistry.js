@@ -61,6 +61,17 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   const [draggedIndex, setDraggedIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
 
+  // Node Marked P&ID state
+  const [markedPids, setMarkedPids] = useState([]);
+  const [isMarkedPidOpen, setIsMarkedPidOpen] = useState(false);
+  const [pidTitle, setPidTitle] = useState('');
+  const [pidNodeNumber, setPidNodeNumber] = useState('');
+  const [pidNumber, setPidNumber] = useState('');
+  const [selectedPidFiles, setSelectedPidFiles] = useState([]);
+  const [uploadingPid, setUploadingPid] = useState(false);
+  const [pidError, setPidError] = useState('');
+  const pidFileInputRef = useRef(null);
+
   const fetchNodes = async () => {
     try {
       const token = localStorage.getItem('token');
@@ -81,6 +92,16 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       if (response.ok) {
         const data = await response.json();
         setNodes(data);
+      }
+
+      const pidRes = await fetch(`${API_BASE}/api/nodes/${study._id}/marked-pids`, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      if (pidRes.ok) {
+        const pidData = await pidRes.json();
+        setMarkedPids(Array.isArray(pidData) ? pidData : []);
       }
     } catch (error) {
       console.error('Failed to fetch nodes:', error);
@@ -377,6 +398,61 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     window.print();
   };
 
+  const handleUploadMarkedPids = async (e) => {
+    e.preventDefault();
+    if (!selectedPidFiles || selectedPidFiles.length === 0) {
+      setPidError('Please select one or more P&ID files (PDF or image).');
+      return;
+    }
+    setPidError('');
+    setUploadingPid(true);
+    try {
+      const token = localStorage.getItem('token');
+      const formData = new FormData();
+      selectedPidFiles.forEach((file) => formData.append('files', file));
+      if (pidTitle.trim()) formData.append('title', pidTitle.trim());
+      if (pidNodeNumber.trim()) formData.append('nodeNumber', pidNodeNumber.trim());
+      if (pidNumber.trim()) formData.append('pidNumber', pidNumber.trim());
+
+      const res = await fetch(`${API_BASE}/api/nodes/${study._id}/marked-pids`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` },
+        body: formData
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to upload Node Marked P&ID');
+      }
+      setMarkedPids(Array.isArray(data) ? data : []);
+      setPidTitle('');
+      setPidNodeNumber('');
+      setPidNumber('');
+      setSelectedPidFiles([]);
+      if (pidFileInputRef.current) pidFileInputRef.current.value = '';
+    } catch (err) {
+      setPidError(err.message || 'Upload failed');
+    } finally {
+      setUploadingPid(false);
+    }
+  };
+
+  const handleDeleteMarkedPid = async (pidId) => {
+    if (!window.confirm('Remove this Node Marked P&ID?')) return;
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/api/nodes/${study._id}/marked-pids/${pidId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setMarkedPids(Array.isArray(data) ? data : []);
+      }
+    } catch (err) {
+      console.error('Failed to delete Node Marked P&ID:', err);
+    }
+  };
+
   const handleExport = () => {
     const headers = ['#', 'DESCRIPTION', 'INTENTION', 'BOUNDARY', 'EQ. COUNT'];
     const csvRows = [headers.join(',')];
@@ -473,7 +549,134 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           <button className="toolbar-btn" onClick={handleExport} title="Export to CSV">
             <span className="icon">📥</span>
           </button>
+          <div className="toolbar-divider"></div>
+          <button
+            type="button"
+            className={`toolbar-btn toolbar-pid-btn ${isMarkedPidOpen ? 'active' : ''}`}
+            onClick={() => setIsMarkedPidOpen(prev => !prev)}
+            title="Upload or View Node Marked P&IDs"
+          >
+            <span>📐</span>
+            <span>Node Marked P&amp;ID</span>
+            <span className="pid-count-badge">{markedPids.length}</span>
+          </button>
         </div>
+
+        {isMarkedPidOpen && (
+          <div className="node-marked-pid-panel">
+            <div className="node-marked-pid-header">
+              <div>
+                <strong>📐 Node Marked P&amp;IDs</strong>
+                <span className="node-marked-pid-sub">
+                  Upload marked-up P&amp;ID drawings (PDF / PNG / JPG) for this study&apos;s nodes
+                </span>
+              </div>
+              <button
+                type="button"
+                className="pid-panel-close"
+                onClick={() => setIsMarkedPidOpen(false)}
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            {canEdit && (
+              <form className="node-marked-pid-form" onSubmit={handleUploadMarkedPids}>
+                <input
+                  type="text"
+                  className="pid-input"
+                  placeholder="Node # (e.g. 1, 2)"
+                  value={pidNodeNumber}
+                  onChange={(e) => setPidNodeNumber(e.target.value)}
+                  style={{ width: '120px' }}
+                />
+                <input
+                  type="text"
+                  className="pid-input"
+                  placeholder="P&ID No. (e.g. PID-101)"
+                  value={pidNumber}
+                  onChange={(e) => setPidNumber(e.target.value)}
+                  style={{ width: '160px' }}
+                />
+                <input
+                  type="text"
+                  className="pid-input"
+                  placeholder="Title / Description (optional)"
+                  value={pidTitle}
+                  onChange={(e) => setPidTitle(e.target.value)}
+                  style={{ flex: 1, minWidth: '180px' }}
+                />
+                <input
+                  ref={pidFileInputRef}
+                  type="file"
+                  accept=".pdf,image/*"
+                  multiple
+                  onChange={(e) => setSelectedPidFiles(Array.from(e.target.files || []))}
+                  className="pid-file-input"
+                />
+                <button
+                  type="submit"
+                  className="btn-upload-pid"
+                  disabled={uploadingPid}
+                >
+                  {uploadingPid ? 'Uploading...' : '⬆ Upload P&ID'}
+                </button>
+              </form>
+            )}
+
+            {pidError && <div className="pid-error-msg">{pidError}</div>}
+
+            {markedPids.length === 0 ? (
+              <div className="pid-empty-state">
+                No Node Marked P&amp;IDs uploaded yet.
+              </div>
+            ) : (
+              <div className="pid-list-grid">
+                {markedPids.map((item) => (
+                  <div key={item._id} className="pid-item-card">
+                    <div className="pid-item-meta">
+                      <div className="pid-item-title">
+                        📄 {item.title || item.originalFileName}
+                      </div>
+                      <div className="pid-item-tags">
+                        {item.nodeNumber && <span className="pid-tag">Node {item.nodeNumber}</span>}
+                        {item.pidNumber && <span className="pid-tag">{item.pidNumber}</span>}
+                        <span className="pid-filename">{item.originalFileName}</span>
+                      </div>
+                    </div>
+                    <div className="pid-item-actions">
+                      <a
+                        href={`${API_BASE}${item.attachmentPath}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="pid-action-link"
+                      >
+                        👁 View
+                      </a>
+                      <a
+                        href={`${API_BASE}${item.attachmentPath}`}
+                        download={item.originalFileName}
+                        className="pid-action-link"
+                      >
+                        ⬇ Download
+                      </a>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="pid-action-delete"
+                          onClick={() => handleDeleteMarkedPid(item._id)}
+                          title="Delete P&ID"
+                        >
+                          🗑️
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="nodes-table-wrapper">
           <table className="nodes-table">

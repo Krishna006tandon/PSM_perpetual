@@ -213,6 +213,218 @@
   cursor: grabbing;
 }
 
+/* ================= NODE MARKED P&ID PANEL ================= */
+.toolbar-pid-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary-main, #1e3a8a);
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  padding: 5px 10px;
+}
+
+.toolbar-pid-btn:hover,
+.toolbar-pid-btn.active {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.pid-count-badge {
+  background: #1d4ed8;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.node-marked-pid-panel {
+  border: 1px solid var(--divider, #cbd5e1);
+  border-bottom: none;
+  background: var(--bg-paper, #ffffff);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.node-marked-pid-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.node-marked-pid-header strong {
+  font-size: 13.5px;
+  color: var(--text-primary, #0f172a);
+  margin-right: 10px;
+}
+
+.node-marked-pid-sub {
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+}
+
+.pid-panel-close {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.node-marked-pid-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  background: #f8fafc;
+  border: 1px dashed #94a3b8;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.pid-input {
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  font-size: 12.5px;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.pid-file-input {
+  font-size: 12px;
+  color: #334155;
+}
+
+.btn-upload-pid {
+  background: #2563eb;
+  color: #ffffff;
+  border: none;
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-upload-pid:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.btn-upload-pid:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.pid-error-msg {
+  color: #dc2626;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pid-empty-state {
+  font-size: 12.5px;
+  color: #64748b;
+  font-style: italic;
+}
+
+.pid-list-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 10px;
+}
+
+.pid-item-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.pid-item-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.pid-item-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pid-item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pid-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #dbeafe;
+  color: #1e40af;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.pid-filename {
+  font-size: 11px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.pid-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pid-action-link {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #2563eb;
+  text-decoration: none;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  padding: 4px 8px;
+  border-radius: 5px;
+}
+
+.pid-action-link:hover {
+  background: #eff6ff;
+}
+
+.pid-action-delete {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 4px;
+}
+
 /* ================= PRINT STYLES ================= */
 @media print {
   .study-top-nav, 

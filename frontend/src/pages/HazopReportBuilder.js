@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import { getApiUrl, safeFetchJson } from '../utils/apiConfig';
 import { buildHazopReportHtml, getDefaultReportTexts } from '../utils/hazopReportHtmlBuilder';
+import { generateHazopReportDocx } from '../utils/hazopReportDocxBuilder';
 import { renderAllMarkedPdfPids } from '../utils/pdfPageRenderer';
 import './HazopReportBuilder.css';
 
@@ -119,6 +120,7 @@ const HazopReportBuilder = ({ study, onBack, onNavigate, theme, toggleTheme, can
   const [att10PdfUrl, setAtt10PdfUrl] = useState('');
   const [att10Loading, setAtt10Loading] = useState(false);
   const [renderedPidPages, setRenderedPidPages] = useState({});
+  const [exportingDocx, setExportingDocx] = useState(false);
 
   // Editable form synced with Study + reportConfig
   const [form, setForm] = useState({
@@ -449,6 +451,43 @@ const HazopReportBuilder = ({ study, onBack, onNavigate, theme, toggleTheme, can
     openPrintWindow(html);
   };
 
+  const handleDownloadDocx = async (modeOverride) => {
+    if (!liveReportData) return;
+    setExportingDocx(true);
+    setStatusMsg('Generating editable Word (.docx) document...');
+    try {
+      const blob = await generateHazopReportDocx(liveReportData, {
+        sections,
+        mode: modeOverride,
+        frontendOrigin: window.location.origin,
+        backendOrigin: API_BASE || window.location.origin,
+        renderedPidPages
+      });
+      const safeName = (study.studyName || 'HAZOP').replace(/[^\w-]+/g, '_');
+      const suffix =
+        modeOverride === 'main'
+          ? 'Main_Report'
+          : modeOverride === 'full'
+            ? 'Full_Report_With_Attachments'
+            : modeOverride.toUpperCase();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeName}_${suffix}.docx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setStatusMsg(`Word document (${suffix}.docx) downloaded.`);
+    } catch (err) {
+      console.error('DOCX generation error:', err);
+      setStatusMsg(`DOCX generation failed: ${err.message}`);
+      alert(`DOCX generation failed: ${err.message}`);
+    } finally {
+      setExportingDocx(false);
+    }
+  };
+
   const toggleAllSections = (val) => {
     const next = {};
     Object.keys(DEFAULT_SECTIONS).forEach(k => { next[k] = val; });
@@ -509,7 +548,25 @@ const HazopReportBuilder = ({ study, onBack, onNavigate, theme, toggleTheme, can
               disabled={loading || !reportHtml}
               title="Print / Save current preview as PDF"
             >
-              🖨️ Print Current View
+              🖨️ Print Current PDF
+            </button>
+            <button
+              type="button"
+              className="btn-rb-docx"
+              onClick={() => handleDownloadDocx('main')}
+              disabled={loading || exportingDocx || !liveReportData}
+              title="Download Main Report as editable Word (.docx)"
+            >
+              {exportingDocx ? 'Generating...' : '📝 Main (.docx)'}
+            </button>
+            <button
+              type="button"
+              className="btn-rb-docx"
+              onClick={() => handleDownloadDocx(previewMode)}
+              disabled={loading || exportingDocx || !liveReportData}
+              title="Download current view as editable Word (.docx)"
+            >
+              {exportingDocx ? 'Generating...' : '📝 Current (.docx)'}
             </button>
           </div>
         </div>
@@ -694,9 +751,18 @@ const HazopReportBuilder = ({ study, onBack, onNavigate, theme, toggleTheme, can
                         type="button"
                         className="rb-mini-btn primary"
                         onClick={() => handlePrintMode(att.key)}
-                        title="Generate & Print/Save this attachment separately"
+                        title="Generate & Print/Save this attachment separately as PDF"
                       >
                         🖨️ PDF
+                      </button>
+                      <button
+                        type="button"
+                        className="rb-mini-btn docx"
+                        disabled={exportingDocx}
+                        onClick={() => handleDownloadDocx(att.key)}
+                        title="Download this attachment separately as Word (.docx)"
+                      >
+                        📝 .docx
                       </button>
                     </div>
                   </div>

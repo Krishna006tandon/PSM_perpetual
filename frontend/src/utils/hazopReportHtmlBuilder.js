@@ -1205,31 +1205,18 @@ export function buildHazopReportHtml(reportData, options = {}) {
       page-break-after: always;
     }
     .cover-banner {
-      height: 135mm;
-      background: linear-gradient(135deg, #0f172a 0%, #164e63 50%, #0e7490 100%);
+      height: 138mm;
+      width: 100%;
       position: relative;
-      display: flex;
-      align-items: flex-end;
-      justify-content: center;
-      padding: 28px;
-      color: #ffffff;
       overflow: hidden;
+      background: #0f172a;
     }
-    .cover-banner-overlay {
-      text-align: center;
-      background: rgba(15, 23, 42, 0.55);
-      border: 1px solid rgba(255,255,255,0.25);
-      border-radius: 10px;
-      padding: 18px 28px;
-      backdrop-filter: blur(4px);
-    }
-    .cover-badge {
-      font-size: 10pt;
-      letter-spacing: 2px;
-      text-transform: uppercase;
-      color: #67e8f9;
-      font-weight: 700;
-      margin-bottom: 4px;
+    .cover-banner-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      display: block;
     }
     .cover-body {
       flex: 1;
@@ -1510,10 +1497,7 @@ export function buildHazopReportHtml(reportData, options = {}) {
   ${sections.cover ? `
     <div class="cover-page">
       <div class="cover-banner">
-        <div class="cover-banner-overlay">
-          <div class="cover-badge">Process Safety Management • ${esc(phaType)} Report</div>
-          <div style="font-size:13pt;font-weight:700;">${esc(docNo)} &nbsp;|&nbsp; ${esc(revNo)}</div>
-        </div>
+        <img src="${esc(`${frontendOrigin}/hazop-cover-banner.jpg`)}" alt="HAZOP Study Cover" class="cover-banner-img" />
       </div>
 
       <div class="cover-body">

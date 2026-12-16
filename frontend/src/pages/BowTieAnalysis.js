@@ -3,6 +3,7 @@ import StudyLayout from '../components/StudyLayout';
 import BowTieTheoryView from '../components/BowTieTheoryView';
 import cytoscape from 'cytoscape';
 import { exportBowTieExcel } from '../utils/bowtieExcelExport';
+import { buildBowTieNumberMaps } from '../utils/bowtieNumbering';
 import { getApiUrl } from '../utils/apiConfig';
 import './BowTieAnalysis.css';
 
@@ -285,8 +286,9 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
       consArr.forEach((c, i) => {
         const y = consStartY + i * GAP_Y;
         const cid = `cons-${i}`;
+        const consNo = c.uniqueNo || `C${i + 1}`;
         elements.push({
-          data: { id: cid, label: c.name, type: "consequence", raw: c },
+          data: { id: cid, uniqueNo: consNo, label: `[${consNo}] ${c.name}`, type: "consequence", raw: c },
           position: { x: LEFT_X, y: y }
         });
 
@@ -298,11 +300,13 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
         (c.barriers || []).forEach((b, j) => {
           const bid = `cons-${i}-bar-${j}`;
           const bx = startX + ((endX - startX) * (j + 1)) / (numBarr + 1);
+          const mbNo = b.uniqueNo || `MB${i + 1}.${j + 1}`;
 
           elements.push({
             data: {
               id: bid,
-              label: b.description,
+              uniqueNo: mbNo,
+              label: `[${mbNo}] ${b.description}`,
               type: "barrier",
               severity: b.severity,
               raw: b
@@ -320,7 +324,8 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
             elements.push({
               data: {
                 id: efid,
-                label: b.escalation_factor,
+                uniqueNo: `EF-${mbNo}`,
+                label: `[EF-${mbNo}] ${b.escalation_factor}`,
                 type: "escalation",
                 raw: { ...b, label: b.escalation_factor }
               },
@@ -341,9 +346,10 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
       causesArr.forEach((c, i) => {
         const y = causeStartY + i * GAP_Y;
         const cid = `cause-${i}`;
+        const threatNo = c.uniqueNo || `T${i + 1}`;
 
         elements.push({
-          data: { id: cid, label: c.name, type: "cause", raw: c },
+          data: { id: cid, uniqueNo: threatNo, label: `[${threatNo}] ${c.name}`, type: "cause", raw: c },
           position: { x: RIGHT_X, y: y }
         });
 
@@ -355,11 +361,13 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
         (c.barriers || []).forEach((b, j) => {
           const bid = `cause-${i}-bar-${j}`;
           const bx = startX + ((endX - startX) * (j + 1)) / (numBarr + 1);
+          const pbNo = b.uniqueNo || `PB${i + 1}.${j + 1}`;
 
           elements.push({
             data: {
               id: bid,
-              label: b.description,
+              uniqueNo: pbNo,
+              label: `[${pbNo}] ${b.description}`,
               type: "barrier",
               severity: b.severity,
               raw: b
@@ -377,7 +385,8 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
             elements.push({
               data: {
                 id: efid,
-                label: b.escalation_factor,
+                uniqueNo: `EF-${pbNo}`,
+                label: `[EF-${pbNo}] ${b.escalation_factor}`,
                 type: "escalation",
                 raw: { ...b, label: b.escalation_factor }
               },
@@ -1571,9 +1580,16 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               <div className="bowtie-detail-drawer">
                 <div className="bowtie-drawer-header">
                   <div>
-                    <span className="bowtie-badge" style={{ marginBottom: '6px', display: 'inline-block' }}>
-                      {selectedNodeData.type.toUpperCase()}
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
+                      <span className="bowtie-badge">
+                        {selectedNodeData.type.toUpperCase()}
+                      </span>
+                      {selectedNodeData.uniqueNo && (
+                        <span className="bowtie-count-chip barrier" style={{ fontWeight: 800 }}>
+                          {selectedNodeData.uniqueNo}
+                        </span>
+                      )}
+                    </div>
                     <h3>{selectedNodeData.label}</h3>
                   </div>
                   <button 
@@ -1683,31 +1699,48 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                       </td>
                     </tr>
                   ) : (
-                    (selectedBowtie.barriers || []).filter(b => b.barrier_type === 'cause').map((b, idx) => (
-                      <tr key={b._id}>
-                        <td>{idx + 1}</td>
-                        <td style={{ fontWeight: 600, color: '#1d4ed8' }}>{b.threat_or_consequence_name || 'Threat'}</td>
-                        <td>{(b.pb || []).join(', ') || 'N/A'}</td>
-                        <td>{(b.pb_tag_no || []).join(', ') || '-'}</td>
-                        <td>{(b.barrier_owner || []).join(', ') || '-'}</td>
-                        <td>{b.c}</td>
-                        <td>{b.p}</td>
-                        <td><span className="bowtie-count-chip barrier">{b.r}</span></td>
-                        <td>{b.recommendation || '-'}</td>
-                        {canEdit && (
-                          <td>
-                            <div className="bowtie-actions-cell" style={{ justifyContent: 'flex-end' }}>
-                              <button className="btn-icon-action" onClick={() => openBarrierModal('cause', b)}>
-                                ✏️ Edit
-                              </button>
-                              <button className="btn-icon-action danger" onClick={() => handleDeleteBarrier(b._id)}>
-                                🗑️
-                              </button>
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    ))
+                    (() => {
+                      const numMap = buildBowTieNumberMaps(selectedBowtie.barriers || []).byBarrierId;
+                      return (selectedBowtie.barriers || []).filter(b => b.barrier_type === 'cause').map((b, idx) => {
+                        const nums = numMap.get(String(b._id));
+                        return (
+                          <tr key={b._id}>
+                            <td>
+                              <span className="bowtie-count-chip threat" style={{ fontWeight: 800 }}>
+                                {nums?.barrierNo || `PB${idx + 1}`}
+                              </span>
+                            </td>
+                            <td style={{ fontWeight: 600, color: '#1d4ed8' }}>
+                              {nums?.branchNo && (
+                                <span className="bowtie-count-chip threat" style={{ marginRight: '6px', fontSize: '11px' }}>
+                                  {nums.branchNo}
+                                </span>
+                              )}
+                              {b.threat_or_consequence_name || 'Threat'}
+                            </td>
+                            <td>{(b.pb || []).join(', ') || 'N/A'}</td>
+                            <td>{(b.pb_tag_no || []).join(', ') || '-'}</td>
+                            <td>{(b.barrier_owner || []).join(', ') || '-'}</td>
+                            <td>{b.c}</td>
+                            <td>{b.p}</td>
+                            <td><span className="bowtie-count-chip barrier">{b.r}</span></td>
+                            <td>{b.recommendation || '-'}</td>
+                            {canEdit && (
+                              <td>
+                                <div className="bowtie-actions-cell" style={{ justifyContent: 'flex-end' }}>
+                                  <button className="btn-icon-action" onClick={() => openBarrierModal('cause', b)}>
+                                    ✏️ Edit
+                                  </button>
+                                  <button className="btn-icon-action danger" onClick={() => handleDeleteBarrier(b._id)}>
+                                    🗑️
+                                  </button>
+                                </div>
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      });
+                    })()
                   )}
                 </tbody>
               </table>
@@ -1757,31 +1790,48 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                       </td>
                     </tr>
                   ) : (
-                    (selectedBowtie.barriers || []).filter(b => b.barrier_type === 'consequence').map((b, idx) => (
-                      <tr key={b._id}>
-                        <td>{idx + 1}</td>
-                        <td style={{ fontWeight: 600, color: '#7c3aed' }}>{b.threat_or_consequence_name || 'Consequence'}</td>
-                        <td>{(b.pb || []).join(', ') || 'N/A'}</td>
-                        <td>{(b.pb_tag_no || []).join(', ') || '-'}</td>
-                        <td>{(b.barrier_owner || []).join(', ') || '-'}</td>
-                        <td>{b.c}</td>
-                        <td>{b.p}</td>
-                        <td><span className="bowtie-count-chip barrier">{b.r}</span></td>
-                        <td>{b.recommendation || '-'}</td>
-                        {canEdit && (
-                          <td>
-                            <div className="bowtie-actions-cell" style={{ justifyContent: 'flex-end' }}>
-                              <button className="btn-icon-action" onClick={() => openBarrierModal('consequence', b)}>
-                                ✏️ Edit
-                              </button>
-                              <button className="btn-icon-action danger" onClick={() => handleDeleteBarrier(b._id)}>
-                                🗑️
-                              </button>
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    ))
+                    (() => {
+                      const numMap = buildBowTieNumberMaps(selectedBowtie.barriers || []).byBarrierId;
+                      return (selectedBowtie.barriers || []).filter(b => b.barrier_type === 'consequence').map((b, idx) => {
+                        const nums = numMap.get(String(b._id));
+                        return (
+                          <tr key={b._id}>
+                            <td>
+                              <span className="bowtie-count-chip cons" style={{ fontWeight: 800 }}>
+                                {nums?.barrierNo || `MB${idx + 1}`}
+                              </span>
+                            </td>
+                            <td style={{ fontWeight: 600, color: '#7c3aed' }}>
+                              {nums?.branchNo && (
+                                <span className="bowtie-count-chip cons" style={{ marginRight: '6px', fontSize: '11px' }}>
+                                  {nums.branchNo}
+                                </span>
+                              )}
+                              {b.threat_or_consequence_name || 'Consequence'}
+                            </td>
+                            <td>{(b.pb || []).join(', ') || 'N/A'}</td>
+                            <td>{(b.pb_tag_no || []).join(', ') || '-'}</td>
+                            <td>{(b.barrier_owner || []).join(', ') || '-'}</td>
+                            <td>{b.c}</td>
+                            <td>{b.p}</td>
+                            <td><span className="bowtie-count-chip barrier">{b.r}</span></td>
+                            <td>{b.recommendation || '-'}</td>
+                            {canEdit && (
+                              <td>
+                                <div className="bowtie-actions-cell" style={{ justifyContent: 'flex-end' }}>
+                                  <button className="btn-icon-action" onClick={() => openBarrierModal('consequence', b)}>
+                                    ✏️ Edit
+                                  </button>
+                                  <button className="btn-icon-action danger" onClick={() => handleDeleteBarrier(b._id)}>
+                                    🗑️
+                                  </button>
+                                </div>
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      });
+                    })()
                   )}
                 </tbody>
               </table>
@@ -1867,7 +1917,10 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                       </td>
                     </tr>
                   ) : (
-                    healthCheckList.map((hc, idx) => {
+                    (() => {
+                      const numMap = buildBowTieNumberMaps(selectedBowtie.barriers || []).byBarrierId;
+                      return healthCheckList.map((hc, idx) => {
+                      const nums = numMap.get(String(hc.barrierId));
                       const updateHcField = (field, val) => {
                         setHealthCheckList(prev => {
                           const arr = [...prev];
@@ -1888,7 +1941,11 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
 
                       return (
                         <tr key={`${hc.barrierId}-${hc.elementIndex}`}>
-                          <td>{idx + 1}</td>
+                          <td>
+                            <span className={`bowtie-count-chip ${hc.preventive_mitigative === 'Preventive' ? 'threat' : 'cons'}`} style={{ fontWeight: 700 }}>
+                              {nums?.barrierNo ? (hc.elementIndex > 0 ? `${nums.barrierNo}.${hc.elementIndex + 1}` : nums.barrierNo) : idx + 1}
+                            </span>
+                          </td>
                           <td style={{ minWidth: '200px', fontWeight: 500 }}>{hc.barrier_description}</td>
                           <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{hc.barrier_tag_no || '-'}</td>
                           <td style={{ minWidth: '110px' }}>{hc.barrier_owner || '-'}</td>
@@ -1983,7 +2040,8 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                           </td>
                         </tr>
                       );
-                    })
+                    });
+                    })()
                   )}
                 </tbody>
               </table>

@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { renderBowTieDiagramPng } from './bowtieDiagramCanvas';
+import { buildBowTieNumberMaps } from './bowtieNumbering';
 
 const THIN_BORDER = {
   top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
@@ -58,6 +59,7 @@ export async function exportBowTieExcel(targetBowtie, study = {}) {
   const barriers = targetBowtie.barriers || [];
   const causeBarriers = barriers.filter(b => b.barrier_type === 'cause');
   const consBarriers = barriers.filter(b => b.barrier_type === 'consequence');
+  const numberMap = buildBowTieNumberMaps(barriers).byBarrierId;
 
   // =========================================================================
   // 1. BOW TIE (Graphical Bow-Tie Diagram embedded as crisp PNG)
@@ -181,6 +183,8 @@ export async function exportBowTieExcel(targetBowtie, study = {}) {
   for (let i = 0; i < maxRows; i++) {
     const cb = causeBarriers[i] || null;
     const mb = consBarriers[i] || null;
+    const cbNums = cb ? numberMap.get(String(cb._id)) : null;
+    const mbNums = mb ? numberMap.get(String(mb._id)) : null;
     const recText = [cb?.recommendation, mb?.recommendation].filter(Boolean).join(' | ');
     const recC = mb?.c_rec || cb?.c_rec || '';
     const recP = mb?.p_rec || cb?.p_rec || '';
@@ -188,8 +192,8 @@ export async function exportBowTieExcel(targetBowtie, study = {}) {
 
     const row = rmWs.addRow([
       i + 1,
-      cb ? (cb.threat_or_consequence_name || 'Threat') : '',
-      cb ? (cb.pb || []).join('; ') : '',
+      cb ? `${cbNums?.branchNo ? `[${cbNums.branchNo}] ` : ''}${cb.threat_or_consequence_name || 'Threat'}` : '',
+      cb ? `${cbNums?.barrierNo ? `[${cbNums.barrierNo}] ` : ''}${(cb.pb || []).join('; ')}` : '',
       cb ? (cb.pb_tag_no || []).join(', ') : '',
       cb ? (cb.barrier_owner || []).join(', ') : '',
       cb ? (cb.escalation_factor || '') : '',
@@ -200,10 +204,10 @@ export async function exportBowTieExcel(targetBowtie, study = {}) {
       cb ? (cb.c || 0) : '',
       cb ? (cb.p || 0) : '',
       cb ? (cb.r || 0) : '',
-      mb ? (mb.pb || []).join('; ') : '',
+      mb ? `${mbNums?.barrierNo ? `[${mbNums.barrierNo}] ` : ''}${(mb.pb || []).join('; ')}` : '',
       mb ? (mb.pb_tag_no || []).join(', ') : '',
       mb ? (mb.barrier_owner || []).join(', ') : '',
-      mb ? (mb.threat_or_consequence_name || 'Final Effect') : '',
+      mb ? `${mbNums?.branchNo ? `[${mbNums.branchNo}] ` : ''}${mb.threat_or_consequence_name || 'Final Effect'}` : '',
       mb ? (mb.c || 0) : '',
       mb ? (mb.p || 0) : '',
       mb ? (mb.r || 0) : '',
@@ -308,8 +312,12 @@ export async function exportBowTieExcel(targetBowtie, study = {}) {
       const typeLabel = b.barrier_type === 'cause' ? 'Preventive' : 'Mitigative';
       const typeStyle = b.barrier_type === 'cause' ? S_CELL_LBLUE : S_CELL_LTEAL;
 
+      const nums = numberMap.get(String(b._id));
+      const fallbackSn = sn++;
+      const uniqueCode = nums?.barrierNo ? (elements.length > 1 ? `${nums.barrierNo}.${idx + 1}` : nums.barrierNo) : fallbackSn;
+
       const row = hcWs.addRow([
-        sn++,
+        uniqueCode,
         desc || 'Barrier',
         tag,
         owner,

@@ -20,7 +20,7 @@ function formatGraphData(bowtie) {
   const causeBarriers = barriers.filter(b => b.barrier_type === 'cause');
   const consBarriers = barriers.filter(b => b.barrier_type === 'consequence');
 
-  function chunkBarriers(barrierArray, defaultGroupName, explicitFallbackName = '') {
+  function chunkBarriers(barrierArray, defaultGroupName, explicitFallbackName = '', groupPrefix = 'T', barrierPrefix = 'PB') {
     const groups = [];
     
     // Group by custom threat_or_consequence_name if present, otherwise group every 5
@@ -39,59 +39,51 @@ function formatGraphData(bowtie) {
       }
     });
 
-    Object.keys(namedGroups).forEach(name => {
+    const mapBarrierItem = (b, groupIdx, barIdx) => ({
+      id: b._id,
+      uniqueNo: `${barrierPrefix}${groupIdx}.${barIdx}`,
+      branchNo: `${groupPrefix}${groupIdx}`,
+      description: (b.pb && b.pb.length > 0) ? b.pb.join(', ') : 'Barrier',
+      tagNo: (b.pb_tag_no && b.pb_tag_no.length > 0) ? b.pb_tag_no.join(', ') : '',
+      owner: (b.barrier_owner && b.barrier_owner.length > 0) ? b.barrier_owner.join(', ') : '',
+      severity: b.r >= 10 ? 'crit' : b.r >= 6 ? 'high' : b.r >= 3 ? 'med' : 'low',
+      escalation_factor: b.escalation_factor || '',
+      escalation_control: b.escalation_control || '',
+      escalation_control_owner: b.escalation_control_owner || '',
+      type: b.type || 'Engg',
+      available_new: b.available_new || 'Available',
+      c: b.c || 0,
+      p: b.p || 0,
+      r: b.r || 0,
+      recommendation: b.recommendation || '',
+      c_rec: b.c_rec || 0,
+      p_rec: b.p_rec || 0,
+      r_rec: b.r_rec || 0
+    });
+
+    Object.keys(namedGroups).forEach((name, gIdx) => {
+      const groupIdx = gIdx + 1;
       groups.push({
+        uniqueNo: `${groupPrefix}${groupIdx}`,
         name: name,
-        barriers: namedGroups[name].map(b => ({
-          id: b._id,
-          description: (b.pb && b.pb.length > 0) ? b.pb.join(', ') : 'Barrier',
-          tagNo: (b.pb_tag_no && b.pb_tag_no.length > 0) ? b.pb_tag_no.join(', ') : '',
-          owner: (b.barrier_owner && b.barrier_owner.length > 0) ? b.barrier_owner.join(', ') : '',
-          severity: b.r >= 10 ? 'crit' : b.r >= 6 ? 'high' : b.r >= 3 ? 'med' : 'low',
-          escalation_factor: b.escalation_factor || '',
-          escalation_control: b.escalation_control || '',
-          escalation_control_owner: b.escalation_control_owner || '',
-          type: b.type || 'Engg',
-          available_new: b.available_new || 'Available',
-          c: b.c || 0,
-          p: b.p || 0,
-          r: b.r || 0,
-          recommendation: b.recommendation || '',
-          c_rec: b.c_rec || 0,
-          p_rec: b.p_rec || 0,
-          r_rec: b.r_rec || 0
-        }))
+        barriers: namedGroups[name].map((b, bIdx) => mapBarrierItem(b, groupIdx, bIdx + 1))
       });
     });
 
     let currentGroup = null;
     unNamed.forEach((b, i) => {
       if (i % 5 === 0) {
+        const groupIdx = groups.length + 1;
         currentGroup = {
-          name: `${defaultGroupName} ${groups.length + 1}`,
+          uniqueNo: `${groupPrefix}${groupIdx}`,
+          name: `${defaultGroupName} ${groupIdx}`,
           barriers: []
         };
         groups.push(currentGroup);
       }
-      currentGroup.barriers.push({
-        id: b._id,
-        description: (b.pb && b.pb.length > 0) ? b.pb.join(', ') : 'Barrier',
-        tagNo: (b.pb_tag_no && b.pb_tag_no.length > 0) ? b.pb_tag_no.join(', ') : '',
-        owner: (b.barrier_owner && b.barrier_owner.length > 0) ? b.barrier_owner.join(', ') : '',
-        severity: b.r >= 10 ? 'crit' : b.r >= 6 ? 'high' : b.r >= 3 ? 'med' : 'low',
-        escalation_factor: b.escalation_factor || '',
-        escalation_control: b.escalation_control || '',
-        escalation_control_owner: b.escalation_control_owner || '',
-        type: b.type || 'Engg',
-        available_new: b.available_new || 'Available',
-        c: b.c || 0,
-        p: b.p || 0,
-        r: b.r || 0,
-        recommendation: b.recommendation || '',
-        c_rec: b.c_rec || 0,
-        p_rec: b.p_rec || 0,
-        r_rec: b.r_rec || 0
-      });
+      const groupIdx = groups.length;
+      const barIdx = currentGroup.barriers.length + 1;
+      currentGroup.barriers.push(mapBarrierItem(b, groupIdx, barIdx));
     });
 
     // If no barriers, provide an empty threat/consequence placeholder (preserving PHA Cause / Ultimate Consequence name when present)
@@ -100,6 +92,7 @@ function formatGraphData(bowtie) {
         ? explicitFallbackName.trim()
         : `${defaultGroupName} 1`;
       groups.push({
+        uniqueNo: `${groupPrefix}1`,
         name: fallbackName,
         barriers: []
       });
@@ -111,8 +104,8 @@ function formatGraphData(bowtie) {
   return {
     title: eventName,
     section: bowtie.section || '',
-    causes: chunkBarriers(causeBarriers, "Threat", bowtie.defaultThreatName),
-    consequences: chunkBarriers(consBarriers, "Consequence", bowtie.defaultConsequenceName)
+    causes: chunkBarriers(causeBarriers, "Threat", bowtie.defaultThreatName, 'T', 'PB'),
+    consequences: chunkBarriers(consBarriers, "Consequence", bowtie.defaultConsequenceName, 'C', 'MB')
   };
 }
 

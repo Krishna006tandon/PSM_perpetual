@@ -95,7 +95,7 @@ function drawBarrierCard(ctx, x, y, w, h, barrier, isCause) {
   ctx.fill();
   ctx.restore();
 
-  const headerText = [barrier.tagNo, barrier.owner].filter(Boolean).join(' | ') || (isCause ? 'Preventive (PB)' : 'Mitigative (MB)');
+  const headerText = [barrier.uniqueNo, barrier.tagNo, barrier.owner].filter(Boolean).join(' | ') || (isCause ? 'Preventive (PB)' : 'Mitigative (MB)');
   ctx.font = 'bold 10px Calibri, Arial, sans-serif';
   ctx.fillStyle = '#FFFFFF';
   ctx.textAlign = 'center';
@@ -158,20 +158,23 @@ export function renderBowTieDiagramPng(targetBowtie) {
   const causeBarriers = barriers.filter(b => b.barrier_type === 'cause');
   const consBarriers = barriers.filter(b => b.barrier_type === 'consequence');
 
-  const groupBranches = (list, fallbackLabel) => {
+  const groupBranches = (list, fallbackLabel, groupPrefix, barrierPrefix) => {
     const map = new Map();
     const branches = [];
     list.forEach(b => {
       const name = (b.threat_or_consequence_name || fallbackLabel).trim();
       if (!map.has(name)) {
-        const br = { name, barriers: [] };
+        const br = { uniqueNo: `${groupPrefix}${branches.length + 1}`, name, barriers: [] };
         map.set(name, br);
         branches.push(br);
       }
+      const targetBranch = map.get(name);
       const items = (b.pb && b.pb.length > 0) ? b.pb : [''];
       items.forEach((desc, idx) => {
         if (!desc && !(b.pb_tag_no && b.pb_tag_no[idx])) return;
-        map.get(name).barriers.push({
+        const barIdx = targetBranch.barriers.length + 1;
+        targetBranch.barriers.push({
+          uniqueNo: `${barrierPrefix}${targetBranch.uniqueNo.slice(1)}.${barIdx}`,
           description: desc || 'Barrier',
           tagNo: (b.pb_tag_no && b.pb_tag_no[idx]) ? b.pb_tag_no[idx] : '',
           owner: (b.barrier_owner && b.barrier_owner[idx]) ? b.barrier_owner[idx] : '',
@@ -181,13 +184,13 @@ export function renderBowTieDiagramPng(targetBowtie) {
       });
     });
     if (branches.length === 0) {
-      branches.push({ name: fallbackLabel, barriers: [] });
+      branches.push({ uniqueNo: `${groupPrefix}1`, name: fallbackLabel, barriers: [] });
     }
     return branches;
   };
 
-  const causeBranches = groupBranches(causeBarriers, 'Threat / Cause');
-  const consBranches = groupBranches(consBarriers, 'Consequence / Final Effect');
+  const causeBranches = groupBranches(causeBarriers, 'Threat / Cause', 'T', 'PB');
+  const consBranches = groupBranches(consBarriers, 'Consequence / Final Effect', 'C', 'MB');
 
   const maxPB = Math.max(1, ...causeBranches.map(b => b.barriers.length));
   const maxMB = Math.max(1, ...consBranches.map(b => b.barriers.length));
@@ -290,7 +293,7 @@ export function renderBowTieDiagramPng(targetBowtie) {
     ctx.font = 'bold 10px Calibri, Arial, sans-serif';
     ctx.fillStyle = '#1E3A8A';
     ctx.textAlign = 'center';
-    ctx.fillText('THREAT / CAUSE', PAD_X + BOX_W / 2, curLeftY + 12);
+    ctx.fillText(`THREAT (${br.uniqueNo || ''})`, PAD_X + BOX_W / 2, curLeftY + 12);
     const tLines = wrapText(ctx, br.name, BOX_W - 14, 4);
     drawCenteredLines(ctx, tLines, PAD_X + BOX_W / 2, curLeftY + 48, 13, '#0F172A', '11px Calibri, Arial, sans-serif');
 
@@ -349,7 +352,7 @@ export function renderBowTieDiagramPng(targetBowtie) {
     ctx.font = 'bold 10px Calibri, Arial, sans-serif';
     ctx.fillStyle = '#5B21B6';
     ctx.textAlign = 'center';
-    ctx.fillText('CONSEQUENCE', consBoxX + BOX_W / 2, curRightY + 12);
+    ctx.fillText(`CONSEQUENCE (${br.uniqueNo || ''})`, consBoxX + BOX_W / 2, curRightY + 12);
     const cLines = wrapText(ctx, br.name, BOX_W - 14, 4);
     drawCenteredLines(ctx, cLines, consBoxX + BOX_W / 2, curRightY + 48, 13, '#0F172A', '11px Calibri, Arial, sans-serif');
 

@@ -243,7 +243,7 @@ const ManageColumnsModal = ({ studyId, registryType, onClose, onSave }) => {
                           <>
                             <button onClick={() => insertIntoFormula(index, '[Severity]')} style={{ background: 'var(--bg-paper)', border: '1px solid var(--divider)', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}>Severity</button>
                             <button onClick={() => insertIntoFormula(index, '[Freq of Initiating Event]')} style={{ background: 'var(--bg-paper)', border: '1px solid var(--divider)', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}>Freq of Initiating Event</button>
-                            <button onClick={() => insertIntoFormula(index, '[PFD]')} style={{ background: 'var(--bg-paper)', border: '1px solid var(--divider)', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}>PFD</button>
+                            <button onClick={() => insertIntoFormula(index, '[POI]')} style={{ background: 'var(--bg-paper)', border: '1px solid var(--divider)', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}>POI</button>
                             <button onClick={() => insertIntoFormula(index, '[Time at Risk]')} style={{ background: 'var(--bg-paper)', border: '1px solid var(--divider)', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}>Time at Risk</button>
                             <button onClick={() => insertIntoFormula(index, '[Occupancy]')} style={{ background: 'var(--bg-paper)', border: '1px solid var(--divider)', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}>Occupancy</button>
                           </>

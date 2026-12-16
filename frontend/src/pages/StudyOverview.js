@@ -377,9 +377,9 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit,
                 <th rowspan="2">CONSEQUENCES</th>
                 <th rowspan="2">CAT</th>
                 <th colspan="3">INHERENT RISK</th>
-                <th rowspan="2">EXISTING PROTECTION (SAFEGUARDS)</th>
+                <th rowspan="2">EXISTING PROTECTION (SAFEGUARDS / IPLS / BARRIERS)</th>
                 <th colspan="3">MITIGATED RISK</th>
-                <th rowspan="2">ADDITIONAL PROTECTION (RECOMMENDATIONS)</th>
+                <th rowspan="2">RECOMMENDATIONS (ADDITIONAL PROTECTION)</th>
                 <th colspan="3">RESIDUAL RISK</th>
                 <th rowspan="2">STATUS</th>
               </tr>

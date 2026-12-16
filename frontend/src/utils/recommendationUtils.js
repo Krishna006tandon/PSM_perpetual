@@ -182,3 +182,92 @@ export const buildStudyRecommendationRegistry = (sortedScenarios = []) => {
     nextRecNo: `R${counter}`
   };
 };
+
+/**
+ * Builds a deterministic safeguard registry and lookup map:
+ * - Iterates through scenarios already sorted by `sortStudyScenarios`
+ * - Groups identical safeguards to the same SG-number
+ * - Sequentially numbers unique safeguards as SG1, SG2, SG3...
+ * - Returns maps and unique items guaranteed to be in deterministic order
+ */
+export const buildStudySafeguardRegistry = (sortedScenarios = []) => {
+  const studySafeMap = new Map(); // normalizedText -> 'SG1'
+  const safeguardNumberMap = {}; // scenarioId -> 'SG1'
+  const uniqueSafeguards = [];
+  const seenMap = new Map();
+  let counter = 1;
+
+  sortedScenarios.forEach((sc) => {
+    const text = (sc.presentProtection || '').trim();
+    if (!text) return;
+
+    const key = normalizeRecText(text);
+
+    if (!seenMap.has(key)) {
+      const safeNo = `SG${counter++}`;
+      studySafeMap.set(key, safeNo);
+      safeguardNumberMap[sc._id] = safeNo;
+
+      const item = {
+        ...sc,
+        displaySafeNo: safeNo,
+        key,
+        occurrences: [sc],
+        nodeNames: [sc.nodeId?.description || 'General Node']
+      };
+      seenMap.set(key, item);
+      uniqueSafeguards.push(item);
+    } else {
+      const existing = seenMap.get(key);
+      existing.occurrences.push(sc);
+      const nodeDesc = sc.nodeId?.description || 'General Node';
+      if (!existing.nodeNames.includes(nodeDesc)) {
+        existing.nodeNames.push(nodeDesc);
+      }
+      safeguardNumberMap[sc._id] = existing.displaySafeNo;
+    }
+  });
+
+  return {
+    studySafeMap,
+    safeguardNumberMap,
+    uniqueSafeguards,
+    nextSafeNo: `SG${counter}`
+  };
+};
+
+/**
+ * Builds a deterministic LOPA recommendation registry and lookup map:
+ * - Sorts LOPA scenarios with `sortStudyScenarios`
+ * - Assigns sequential LR1, LR2, LR3... numbers to each non-empty LOPA recommendation
+ * - Guarantees identical numbering between LOPAWorksheet and Recommendations Registry (LOPA tab)
+ */
+export const buildLopaRecommendationRegistry = (lopaScenarios = [], nodes = []) => {
+  const sorted = sortStudyScenarios(lopaScenarios, nodes);
+  const lopaRecNumberMap = new Map(); // `${sc._id}:${recIdx}` -> 'LR1'
+  const entries = [];
+  let counter = 1;
+
+  sorted.forEach((sc) => {
+    const recs = sc.lopaData?.recommendations || [];
+    recs.forEach((rec, recIdx) => {
+      const desc = (rec?.description || rec?.text || '').trim();
+      if (!desc) return;
+      const recNo = `LR${counter++}`;
+      lopaRecNumberMap.set(`${sc._id}:${recIdx}`, recNo);
+      entries.push({
+        recNo,
+        scenarioId: sc._id,
+        recIdx,
+        rec,
+        scenario: sc
+      });
+    });
+  });
+
+  return {
+    lopaRecNumberMap,
+    entries,
+    nextLopaRecNo: `LR${counter}`
+  };
+};

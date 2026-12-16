@@ -1,4 +1,4 @@
-import { sortNodes, sortStudyScenarios, buildStudyRecommendationRegistry } from './recommendationUtils';
+import { sortNodes, sortStudyScenarios, buildStudyRecommendationRegistry, buildStudySafeguardRegistry, buildLopaRecommendationRegistry } from './recommendationUtils';
 
 describe('sortNodes & sortStudyScenarios', () => {
   test('sorts nodes 1..26 numerically when order is uniform (e.g., imported nodes with order: 0)', () => {
@@ -47,5 +47,37 @@ describe('sortNodes & sortStudyScenarios', () => {
       'R3:Rec 2b',
       'R4:Rec 10'
     ]);
+  });
+
+  test('buildStudySafeguardRegistry assigns deterministic SG1, SG2 numbering and deduplicates identical safeguards', () => {
+    const scenarios = [
+      { _id: 's1', nodeId: { _id: 'n1', description: 'Node 1' }, presentProtection: 'PSV-101' },
+      { _id: 's2', nodeId: { _id: 'n1', description: 'Node 1' }, presentProtection: '  psv-101 ' },
+      { _id: 's3', nodeId: { _id: 'n2', description: 'Node 2' }, presentProtection: 'PAH-102' },
+      { _id: 's4', nodeId: { _id: 'n2', description: 'Node 2' }, presentProtection: '' }
+    ];
+    const { safeguardNumberMap, uniqueSafeguards, nextSafeNo } = buildStudySafeguardRegistry(scenarios);
+    expect(safeguardNumberMap).toEqual({ s1: 'SG1', s2: 'SG1', s3: 'SG2' });
+    expect(uniqueSafeguards.map((sg) => `${sg.displaySafeNo}:${sg.presentProtection}`)).toEqual([
+      'SG1:PSV-101',
+      'SG2:PAH-102'
+    ]);
+    expect(nextSafeNo).toBe('SG3');
+  });
+
+  test('buildLopaRecommendationRegistry assigns deterministic LR1, LR2 numbering in study scenario order', () => {
+    const nodes = [
+      { _id: 'n1', nodeNumber: '1', order: 0 },
+      { _id: 'n2', nodeNumber: '2', order: 1 }
+    ];
+    const lopaScenarios = [
+      { _id: 's2', nodeId: { _id: 'n2' }, deviationId: { _id: 'd1' }, causeId: { _id: 'c1' }, order: 1, lopaData: { recommendations: [{ description: 'Add SIF-201', credit: 0.1 }] } },
+      { _id: 's1', nodeId: { _id: 'n1' }, deviationId: { _id: 'd1' }, causeId: { _id: 'c1' }, order: 1, lopaData: { recommendations: [{ description: '', credit: 1 }, { description: 'Add PSV-101', credit: 0.01 }] } }
+    ];
+    const { lopaRecNumberMap, nextLopaRecNo } = buildLopaRecommendationRegistry(lopaScenarios, nodes);
+    expect(lopaRecNumberMap.get('s1:1')).toBe('LR1');
+    expect(lopaRecNumberMap.get('s1:0')).toBeUndefined();
+    expect(lopaRecNumberMap.get('s2:0')).toBe('LR2');
+    expect(nextLopaRecNo).toBe('LR3');
   });
 });

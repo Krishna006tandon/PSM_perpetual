@@ -5,7 +5,7 @@ import AutocompleteTextarea from '../components/AutocompleteTextarea';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import ReportSettingsModal from '../components/ReportSettingsModal';
 import AddRecommendationModal from '../components/AddRecommendationModal';
-import { sortNodes, sortStudyScenarios, buildStudyRecommendationRegistry, normalizeRecText } from '../utils/recommendationUtils';
+import { sortNodes, sortStudyScenarios, buildStudyRecommendationRegistry, buildStudySafeguardRegistry, normalizeRecText } from '../utils/recommendationUtils';
 import { exportRecommendationsOnlyPDF } from '../utils/recommendationReportUtils';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
@@ -152,11 +152,11 @@ export const scenariosToTSV = (scList) => {
     'INHERENT S',
     'INHERENT L',
     'INHERENT RR',
-    'EXISTING PROTECTION (SAFEGUARDS)',
+    'EXISTING PROTECTION (SAFEGUARDS / IPLS / BARRIERS)',
     'MITIGATED S',
     'MITIGATED L',
     'MITIGATED RR',
-    'ADDITIONAL PROTECTION (RECOMMENDATIONS)',
+    'RECOMMENDATIONS (ADDITIONAL PROTECTION)',
     'RESIDUAL S',
     'RESIDUAL L',
     'RESIDUAL RR',
@@ -707,7 +707,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     return !!(target?.additionalProtection && target.additionalProtection.trim() !== '');
   };
 
-  const { studyRecNumberMap, nextRecNo } = useMemo(() => {
+  const { studyRecNumberMap, nextRecNo, studySafeNumberMap } = useMemo(() => {
     const currentScMap = new Map(scenarios.map(s => [s._id, s]));
     const baseList = (allStudyScenarios && allStudyScenarios.length > 0) ? allStudyScenarios : scenarios;
     let combined = baseList.map(s => currentScMap.get(s._id) || s);
@@ -721,9 +721,11 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
 
     const sortedStudy = sortStudyScenarios(combined, nodes);
     const registry = buildStudyRecommendationRegistry(sortedStudy);
+    const safeRegistry = buildStudySafeguardRegistry(sortedStudy);
     return {
       studyRecNumberMap: registry.studyRecMap,
-      nextRecNo: registry.nextRecNo
+      nextRecNo: registry.nextRecNo,
+      studySafeNumberMap: safeRegistry.studySafeMap
     };
   }, [allStudyScenarios, scenarios, nodes]);
 
@@ -910,7 +912,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       });
     }
     
-    // Dynamic sequential recommendation numbering across the study (unified with registry)
+    // Dynamic sequential recommendation & safeguard numbering across the study (unified with registries)
     for (let i = 0; i < result.length; i++) {
       const sc = result[i];
       const recText = (sc.additionalProtection || '').trim();
@@ -920,10 +922,18 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       } else {
         sc.displayRecNo = '';
       }
+
+      const safeText = (sc.presentProtection || '').trim();
+      if (safeText !== '') {
+        const sKey = normalizeRecText(safeText);
+        sc.displaySafeNo = studySafeNumberMap.get(sKey) || '';
+      } else {
+        sc.displaySafeNo = '';
+      }
     }
 
     return result;
-  }, [scenarios, studyRecNumberMap, nextRecNo]);
+  }, [scenarios, studyRecNumberMap, studySafeNumberMap, nextRecNo]);
 
   const hasAnyBowtie = useMemo(
     () => scenarios.some(s => !!s.isBowtie || (s.safeguardType && s.safeguardType !== '') || (s.additionalProtectionType && s.additionalProtectionType !== '')),
@@ -1107,7 +1117,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   const fetchStudyRecommendations = async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_BASE}/api/scenarios/${study._id}?hasRecommendations=true`, {
+      const res = await fetch(`${API_BASE}/api/scenarios/${study._id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
@@ -3475,7 +3485,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       }
 
       const csvHasBowtie = rowsToExport.some(s => !!s.isBowtie || (s.safeguardType && s.safeguardType !== '') || (s.additionalProtectionType && s.additionalProtectionType !== ''));
-      let csv = `${exportAll ? 'NODE,' : ''}SR.,DEVIATION (PARAM),DEVIATION (MATERIAL),DEVIATION (EQUIPMENT),DEVIATION (INSTRUMENT),DEVIATION,CAUSE,CONSEQUENCE (IMMEDIATE),CONSEQUENCE (ULTIMATE),CAT,INHERENT RISK S,INHERENT RISK L,INHERENT RISK RR,EXISTING PROTECTION,${csvHasBowtie ? 'SAFEGUARD TYPE (P/M),' : ''}MITIGATED RISK S,MITIGATED RISK L,MITIGATED RISK RR,ADDITIONAL PROTECTION (REC),${csvHasBowtie ? 'REC TYPE (P/M),' : ''}RESIDUAL RISK S,RESIDUAL RISK L,RESIDUAL RISK RR,REMARKS,STATUS,LOPA,BOWTIE\n`;
+      let csv = `${exportAll ? 'NODE,' : ''}SR.,DEVIATION (PARAM),DEVIATION (MATERIAL),DEVIATION (EQUIPMENT),DEVIATION (INSTRUMENT),DEVIATION,CAUSE,CONSEQUENCE (IMMEDIATE),CONSEQUENCE (ULTIMATE),CAT,INHERENT RISK S,INHERENT RISK L,INHERENT RISK RR,EXISTING PROTECTION,${csvHasBowtie ? 'SAFEGUARD TYPE (P/M),' : ''}MITIGATED RISK S,MITIGATED RISK L,MITIGATED RISK RR,RECOMMENDATIONS (ADDITIONAL PROTECTION),${csvHasBowtie ? 'REC TYPE (P/M),' : ''}RESIDUAL RISK S,RESIDUAL RISK L,RESIDUAL RISK RR,REMARKS,STATUS,LOPA,BOWTIE\n`;
       let devCounter = 0;
       let causeCounter = 0;
       let consCounter = 0;
@@ -3675,10 +3685,10 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                 <th colspan="2">CONSEQUENCES</th>
                 <th rowspan="2">CAT</th>
                 <th colspan="3">INHERENT RISK</th>
-                <th rowspan="2">EXISTING PROTECTION (SAFEGUARDS)</th>
+                <th rowspan="2">EXISTING PROTECTION (SAFEGUARDS / IPLS / BARRIERS)</th>
                 ${excelHasBowtie ? '<th rowspan="2">TYPE (P/M)</th>' : ''}
                 <th colspan="3">MITIGATED RISK</th>
-                <th rowspan="2">ADDITIONAL PROTECTION (RECOMMENDATIONS)</th>
+                <th rowspan="2">RECOMMENDATIONS (ADDITIONAL PROTECTION)</th>
                 ${excelHasBowtie ? '<th rowspan="2">REC TYPE (P/M)</th>' : ''}
                 <th colspan="3">RESIDUAL RISK</th>
                 <th rowspan="2">REMARKS</th>
@@ -5249,7 +5259,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                 <th className="th-primary th-risk-inherent" colSpan={3} style={{borderBottom: 'none'}}>INHERENT RISK</th>
                 
                 <th className="th-primary w-protection" rowSpan={2}>
-                  EXISTING PROTECTION<br/><span style={{fontSize:'8px', fontWeight:'normal'}}>(Safeguards / IPLs)</span>
+                  EXISTING PROTECTION<br/><span style={{fontSize:'8px', fontWeight:'normal'}}>(Safeguards / IPLs / Barriers)</span>
                   {renderColResizer('protection')}
                 </th>
                 {hasAnyBowtie && (
@@ -5262,7 +5272,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                 <th className="th-primary th-risk-mitigated" colSpan={3} style={{borderBottom: 'none'}}>MITIGATED RISK</th>
                 
                 <th className="th-primary w-additional" rowSpan={2}>
-                  ADDITIONAL PROTECTION<br/><span style={{fontSize:'8px', fontWeight:'normal'}}>(Recommendations)</span>
+                  RECOMMENDATIONS<br/><span style={{fontSize:'8px', fontWeight:'normal'}}>(Additional Protection)</span>
                   {renderColResizer('additional')}
                 </th>
                 {hasAnyBowtie && (
@@ -5603,9 +5613,16 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                   {sc.isNewSafe && (
                     <>
                       <td className="w-protection bg-protection" rowSpan={sc.safeSpanCount}>
-                        <span className="badge-safe">{sc.badgeSafe}</span>
+                        <span className="badge-safe">
+                          {sc.badgeSafe}
+                          {sc.displaySafeNo && (
+                            <span style={{ marginLeft: '4px', fontSize: '10px', color: '#0369a1', background: '#e0f2fe', padding: '1px 4px', borderRadius: '3px' }}>
+                              {sc.displaySafeNo}
+                            </span>
+                          )}
+                        </span>
                         <AutocompleteTextarea disabled={!canEdit} 
-                          style={{display:'inline-block', width:'calc(100% - 55px)', verticalAlign:'top'}}
+                          style={{display:'inline-block', width:'calc(100% - 75px)', verticalAlign:'top'}}
                           value={sc.presentProtection || ''} 
                           onChange={(e) => handleCellChange(sc._id, 'presentProtection', e.target.value)}
                           onBlur={(e) => handleBlur(sc._id, 'presentProtection', e.target.value)}

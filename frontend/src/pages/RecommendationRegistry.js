@@ -2,7 +2,10 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import ManageColumnsModal from '../components/ManageColumnsModal';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
-import { sortStudyScenarios, buildStudyRecommendationRegistry } from '../utils/recommendationUtils';
+import { sortStudyScenarios, buildStudyRecommendationRegistry, buildLopaRecommendationRegistry } from '../utils/recommendationUtils';
+import { buildBowTieNumberMaps } from '../utils/bowtieNumbering';
+import { getLopaMapping, getScenarioText, getInitiatingEventText } from '../utils/lopaMapping';
+import { getApiUrl } from '../utils/apiConfig';
 import {
   escapeHtml,
   hexToRgb,
@@ -14,9 +17,15 @@ import {
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
 import './DynamicRegistry.css';
+import './RecommendationRegistry.css';
+
+const API_BASE = getApiUrl();
 
 const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}) => {
+  const [activeSourceTab, setActiveSourceTab] = useState('PHA'); // 'PHA' | 'LOPA' | 'BOWTIE'
   const [scenarios, setScenarios] = useState([]);
+  const [lopaScenarios, setLopaScenarios] = useState([]);
+  const [bowties, setBowties] = useState([]);
   const [columns, setColumns] = useState([]);
   const [teamMembers, setTeamMembers] = useState([]);
   const [nodes, setNodes] = useState([]);
@@ -30,13 +39,25 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
   const [undoToast, setUndoToast] = useState(null);
   const [riskCriteria, setRiskCriteria] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedNodeFilter, setSelectedNodeFilter] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const scenariosRef = useRef([]);
+  const lopaScenariosRef = useRef([]);
+  const bowtiesRef = useRef([]);
+  const lopaMapping = useMemo(() => getLopaMapping(), []);
 
   useEffect(() => {
     scenariosRef.current = scenarios;
   }, [scenarios]);
+
+  useEffect(() => {
+    lopaScenariosRef.current = lopaScenarios;
+  }, [lopaScenarios]);
+
+  useEffect(() => {
+    bowtiesRef.current = bowties;
+  }, [bowties]);
 
   const {
     saveState,
@@ -119,10 +140,28 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
       if (studyRes.ok) setAllStudies(await studyRes.json());
 
       // Fetch Risk Criteria
-      const rcRes = await fetch(`https://api.perpetualsolutions.co.in/api/risk-criteria/${study._id}`, {
+      const rcRes = await fetch(`${API_BASE}/api/risk-criteria/${study._id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (rcRes.ok) setRiskCriteria(await rcRes.json());
+
+      // Fetch LOPA Scenarios
+      const lopaRes = await fetch(`${API_BASE}/api/scenarios/${study._id}?isLopa=true`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (lopaRes.ok) {
+        const lopaData = await lopaRes.json();
+        setLopaScenarios(Array.isArray(lopaData) ? lopaData.filter(s => s.isLopa === true || s.isLopa === 'true') : []);
+      }
+
+      // Fetch BowTie Recommendations
+      const btRes = await fetch(`${API_BASE}/api/bowtie/study/${study._id}`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (btRes.ok) {
+        const btData = await btRes.json();
+        setBowties(Array.isArray(btData) ? btData : []);
+      }
 
     } catch (error) {
       console.error('Failed to fetch data:', error);
@@ -199,6 +238,7 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
         residualRiskS: latest.residualRiskS || '',
         residualRiskL: latest.residualRiskL || '',
         residualRiskRR: latest.residualRiskRR || '',
+        remarks: latest.remarks || '',
         recommendationData: latest.recommendationData || {}
       })
     });
@@ -397,23 +437,235 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
   }, [sortedStudyScenariosList]);
 
   const filteredRecommendations = useMemo(() => {
-    if (!searchTerm.trim()) return uniqueRecommendations;
+    let list = uniqueRecommendations;
+    if (selectedNodeFilter !== 'ALL') {
+      list = list.filter(rec =>
+        (rec.nodeId?._id || rec.nodeId) === selectedNodeFilter ||
+        (rec.occurrences || []).some(o => (o.nodeId?._id || o.nodeId) === selectedNodeFilter)
+      );
+    }
+    if (!searchTerm.trim()) return list;
     const term = searchTerm.toLowerCase();
-    return uniqueRecommendations.filter(rec => {
+    return list.filter(rec => {
       const recNo = (rec.displayRecNo || recNumberMap[rec._id] || '').toLowerCase();
       const text = (rec.additionalProtection || '').toLowerCase();
       const node = (rec.nodeNames?.join(', ') || rec.nodeId?.description || '').toLowerCase();
-      return recNo.includes(term) || text.includes(term) || node.includes(term);
+      const rem = (rec.remarks || '').toLowerCase();
+      return recNo.includes(term) || text.includes(term) || node.includes(term) || rem.includes(term);
     });
-  }, [uniqueRecommendations, recNumberMap, searchTerm]);
+  }, [uniqueRecommendations, recNumberMap, searchTerm, selectedNodeFilter]);
 
-  const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(filteredRecommendations.length / pageSize));
+  // Flatten LOPA recommendations from all LOPA scenarios using shared numbering
+  const lopaRecommendations = useMemo(() => {
+    const { entries } = buildLopaRecommendationRegistry(lopaScenarios, nodes);
+    return entries.map(({ recNo, scenarioId, recIdx, rec, scenario: sc }) => ({
+      key: `${scenarioId}-lopa-${recIdx}`,
+      recNo,
+      scenarioId,
+      recIdx,
+      nodeId: sc.nodeId,
+      nodeName: sc.nodeId?.description || 'General Node',
+      scenarioText: getScenarioText(sc, lopaMapping),
+      ieText: getInitiatingEventText(sc, lopaMapping),
+      description: rec.description || rec.text || '',
+      credit: rec.credit ?? '',
+      requiredSil: sc.lopaData?.requiredSil || '',
+      residualSil: sc.lopaData?.recommendationRequiredSil || '',
+      remarks: sc.lopaData?.remarks || '',
+      scenarioRaw: sc
+    }));
+  }, [lopaScenarios, nodes, lopaMapping]);
+
+  const filteredLopaRecommendations = useMemo(() => {
+    let list = lopaRecommendations;
+    if (selectedNodeFilter !== 'ALL') {
+      list = list.filter(r => (r.nodeId?._id || r.nodeId) === selectedNodeFilter);
+    }
+    if (!searchTerm.trim()) return list;
+    const q = searchTerm.toLowerCase();
+    return list.filter(r =>
+      r.recNo.toLowerCase().includes(q) ||
+      r.description.toLowerCase().includes(q) ||
+      r.nodeName.toLowerCase().includes(q) ||
+      r.scenarioText.toLowerCase().includes(q) ||
+      r.ieText.toLowerCase().includes(q) ||
+      r.remarks.toLowerCase().includes(q)
+    );
+  }, [lopaRecommendations, searchTerm, selectedNodeFilter]);
+
+  // Flatten BowTie recommendations from all study BowTies
+  const bowtieRecommendations = useMemo(() => {
+    const list = [];
+    let counter = 1;
+    (bowties || []).forEach(bt => {
+      const { byBarrierId } = buildBowTieNumberMaps(bt.barriers || []);
+      (bt.barriers || []).forEach(b => {
+        const recText = (b.recommendation || '').trim();
+        if (!recText) return;
+        const numInfo = byBarrierId.get(String(b._id));
+        const barrierDesc = (b.pb && b.pb.length > 0) ? b.pb.join(', ') : '';
+        list.push({
+          key: `${bt._id}-${b._id}`,
+          recNo: `BR${counter++}`,
+          barrierNo: numInfo?.barrierNo || (b.barrier_type === 'cause' ? 'PB' : 'MB'),
+          bowtieId: bt._id,
+          barrierId: b._id,
+          consequenceGroupId: bt.consequenceGroupId || '',
+          eventName: bt.eventName || 'Top Event',
+          section: bt.section || bt.nodeId?.description || 'General',
+          barrierType: b.barrier_type === 'cause' ? 'Preventive (P)' : 'Mitigative (M)',
+          branchName: b.threat_or_consequence_name || '',
+          barrierDesc,
+          recommendation: b.recommendation || '',
+          rInitial: b.r || (Number(b.c || 0) * Number(b.p || 0)),
+          rResidual: b.r_rec || (Number(b.c_rec || 0) * Number(b.p_rec || 0)),
+          action_by: b.action_by || '',
+          target_completion: b.target_completion ? String(b.target_completion).split('T')[0] : '',
+          status: b.status || 'Open',
+          remark: b.remark || ''
+        });
+      });
+    });
+    return list;
+  }, [bowties]);
+
+  const filteredBowtieRecommendations = useMemo(() => {
+    if (!searchTerm.trim()) return bowtieRecommendations;
+    const q = searchTerm.toLowerCase();
+    return bowtieRecommendations.filter(r =>
+      r.recNo.toLowerCase().includes(q) ||
+      r.barrierNo.toLowerCase().includes(q) ||
+      r.recommendation.toLowerCase().includes(q) ||
+      r.eventName.toLowerCase().includes(q) ||
+      r.section.toLowerCase().includes(q) ||
+      r.barrierDesc.toLowerCase().includes(q) ||
+      r.action_by.toLowerCase().includes(q) ||
+      r.remark.toLowerCase().includes(q)
+    );
+  }, [bowtieRecommendations, searchTerm]);
+
+  const activeItemsList = activeSourceTab === 'PHA'
+    ? filteredRecommendations
+    : activeSourceTab === 'LOPA'
+      ? filteredLopaRecommendations
+      : filteredBowtieRecommendations;
+
+  const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(activeItemsList.length / pageSize));
 
   const paginatedRecommendations = useMemo(() => {
     if (pageSize === 'all') return filteredRecommendations;
     const start = (currentPage - 1) * pageSize;
     return filteredRecommendations.slice(start, start + pageSize);
   }, [filteredRecommendations, currentPage, pageSize]);
+
+  const paginatedLopaRecommendations = useMemo(() => {
+    if (pageSize === 'all') return filteredLopaRecommendations;
+    const start = (currentPage - 1) * pageSize;
+    return filteredLopaRecommendations.slice(start, start + pageSize);
+  }, [filteredLopaRecommendations, currentPage, pageSize]);
+
+  const paginatedBowtieRecommendations = useMemo(() => {
+    if (pageSize === 'all') return filteredBowtieRecommendations;
+    const start = (currentPage - 1) * pageSize;
+    return filteredBowtieRecommendations.slice(start, start + pageSize);
+  }, [filteredBowtieRecommendations, currentPage, pageSize]);
+
+  // LOPA inline save handlers
+  const saveLopaScenario = (scId) => {
+    const sc = lopaScenariosRef.current.find(s => s._id === scId);
+    if (!sc) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`${API_BASE}/api/scenarios/${scId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({ lopaData: sc.lopaData })
+    });
+  };
+
+  const handleLopaRecChange = (scId, recIdx, field, value, isScenarioRemark = false) => {
+    const apply = (prev) => prev.map(sc => {
+      if (sc._id !== scId) return sc;
+      const nextLopa = { ...(sc.lopaData || {}) };
+      if (isScenarioRemark) {
+        nextLopa.remarks = value;
+      } else {
+        const recs = [...(nextLopa.recommendations || [])];
+        recs[recIdx] = { ...(recs[recIdx] || {}), [field]: value };
+        nextLopa.recommendations = recs;
+      }
+      return { ...sc, lopaData: nextLopa };
+    });
+    lopaScenariosRef.current = apply(lopaScenariosRef.current || []);
+    setLopaScenarios(apply);
+    markDirty(`lopa-rec:${scId}`, () => saveLopaScenario(scId));
+  };
+
+  const handleLopaRecBlur = async (scId) => {
+    try {
+      await trackAutoSave(`lopa-rec:${scId}`, () => saveLopaScenario(scId));
+    } catch (err) {
+      console.error('Failed to save LOPA recommendation:', err);
+    }
+  };
+
+  const handleDeleteLopaRecommendation = async (item) => {
+    if (!window.confirm(`Delete LOPA recommendation ${item.recNo}?`)) return;
+    const apply = (prev) => prev.map(sc => {
+      if (sc._id !== item.scenarioId) return sc;
+      const recs = [...(sc.lopaData?.recommendations || [])];
+      recs.splice(item.recIdx, 1);
+      return { ...sc, lopaData: { ...sc.lopaData, recommendations: recs } };
+    });
+    lopaScenariosRef.current = apply(lopaScenariosRef.current || []);
+    setLopaScenarios(apply);
+    await trackAutoSave(`lopa-rec:${item.scenarioId}`, () => saveLopaScenario(item.scenarioId));
+  };
+
+  // BowTie inline save handlers
+  const saveBowtieBarrier = (bowtieId, barrierId) => {
+    const bt = bowtiesRef.current.find(b => b._id === bowtieId);
+    const bar = bt?.barriers?.find(x => x._id === barrierId);
+    if (!bar) return Promise.resolve();
+    const token = localStorage.getItem('token');
+    return fetch(`${API_BASE}/api/bowtie/detail/${bowtieId}/barrier/${barrierId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify({
+        recommendation: bar.recommendation || '',
+        action_by: bar.action_by || '',
+        target_completion: bar.target_completion || '',
+        status: bar.status || 'Open',
+        remark: bar.remark || ''
+      })
+    });
+  };
+
+  const handleBowtieRecChange = (bowtieId, barrierId, field, value) => {
+    const apply = (prev) => prev.map(bt => {
+      if (bt._id !== bowtieId) return bt;
+      return {
+        ...bt,
+        barriers: (bt.barriers || []).map(b => b._id === barrierId ? { ...b, [field]: value } : b)
+      };
+    });
+    bowtiesRef.current = apply(bowtiesRef.current || []);
+    setBowties(apply);
+    markDirty(`bt-rec:${bowtieId}:${barrierId}`, () => saveBowtieBarrier(bowtieId, barrierId));
+  };
+
+  const handleBowtieRecBlur = async (bowtieId, barrierId) => {
+    try {
+      await trackAutoSave(`bt-rec:${bowtieId}:${barrierId}`, () => saveBowtieBarrier(bowtieId, barrierId));
+    } catch (err) {
+      console.error('Failed to save BowTie recommendation:', err);
+    }
+  };
+
+  const handleDeleteBowtieRecommendation = async (item) => {
+    if (!window.confirm(`Clear BowTie recommendation ${item.recNo}?`)) return;
+    handleBowtieRecChange(item.bowtieId, item.barrierId, 'recommendation', '');
+    await trackAutoSave(`bt-rec:${item.bowtieId}:${item.barrierId}`, () => saveBowtieBarrier(item.bowtieId, item.barrierId));
+  };
 
   // Auto-scroll and highlight target recommendation if navigated from Action Tracking
   useEffect(() => {
@@ -558,6 +810,36 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
 
   // Export Recommendation Sheet to Excel with Colored Risk Ranking (Issue 9)
   const exportToExcel = () => {
+    if (activeSourceTab === 'LOPA') {
+      const safeStudyName = (study.studyName || 'Study').replace(/[/\\?%*:|"<>]/g, '_').trim();
+      let html = `<html><head><meta charset="UTF-8"/><style>th{background:#0f172a;color:#fff;padding:8px;border:1px solid #cbd5e1;}td{padding:6px;border:1px solid #cbd5e1;vertical-align:top;}</style></head><body><h2>LOPA RECOMMENDATIONS - ${escapeHtml(study.studyName || '')}</h2><table border="1"><thead><tr><th>#</th><th>NODE</th><th>SCENARIO</th><th>INITIATING EVENT</th><th>RECOMMENDATION</th><th>REC PFD / CREDIT</th><th>TARGET SIL</th><th>RESIDUAL SIL</th><th>REMARKS</th></tr></thead><tbody>`;
+      filteredLopaRecommendations.forEach(r => {
+        html += `<tr><td><b>${escapeHtml(r.recNo)}</b></td><td>${escapeHtml(r.nodeName)}</td><td>${escapeHtml(r.scenarioText)}</td><td>${escapeHtml(r.ieText)}</td><td>${escapeHtml(r.description)}</td><td>${escapeHtml(r.credit)}</td><td>${escapeHtml(r.requiredSil)}</td><td>${escapeHtml(r.residualSil)}</td><td>${escapeHtml(r.remarks)}</td></tr>`;
+      });
+      html += `</tbody></table></body></html>`;
+      const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `LOPA_Recommendations_${safeStudyName}.xls`;
+      link.click();
+      return;
+    }
+
+    if (activeSourceTab === 'BOWTIE') {
+      const safeStudyName = (study.studyName || 'Study').replace(/[/\\?%*:|"<>]/g, '_').trim();
+      let html = `<html><head><meta charset="UTF-8"/><style>th{background:#0f172a;color:#fff;padding:8px;border:1px solid #cbd5e1;}td{padding:6px;border:1px solid #cbd5e1;vertical-align:top;}</style></head><body><h2>BOWTIE RECOMMENDATIONS - ${escapeHtml(study.studyName || '')}</h2><table border="1"><thead><tr><th>#</th><th>BARRIER NO</th><th>TOP EVENT</th><th>SECTION / NODE</th><th>TYPE</th><th>BARRIER</th><th>RECOMMENDATION</th><th>ACTION BY</th><th>TARGET DATE</th><th>STATUS</th><th>REMARKS</th></tr></thead><tbody>`;
+      filteredBowtieRecommendations.forEach(r => {
+        html += `<tr><td><b>${escapeHtml(r.recNo)}</b></td><td>${escapeHtml(r.barrierNo)}</td><td>${escapeHtml(r.eventName)}</td><td>${escapeHtml(r.section)}</td><td>${escapeHtml(r.barrierType)}</td><td>${escapeHtml(r.barrierDesc)}</td><td>${escapeHtml(r.recommendation)}</td><td>${escapeHtml(r.action_by)}</td><td>${escapeHtml(r.target_completion)}</td><td>${escapeHtml(r.status)}</td><td>${escapeHtml(r.remark)}</td></tr>`;
+      });
+      html += `</tbody></table></body></html>`;
+      const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `BowTie_Recommendations_${safeStudyName}.xls`;
+      link.click();
+      return;
+    }
+
     const rowsToExport = filteredRecommendations;
     const colHeaders = columns.map(c => `<th>${escapeHtml(c.label)}</th>`).join('');
     let tableHtml = `
@@ -673,6 +955,26 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
 
   // Export Recommendation Sheet to Standardized PDF
   const exportToPDF = () => {
+    if (activeSourceTab === 'LOPA' || activeSourceTab === 'BOWTIE') {
+      if (!window.jspdf || !window.jspdf.jsPDF) {
+        alert('PDF library is still loading. Please try again in a few seconds.');
+        return;
+      }
+      const doc = new window.jspdf.jsPDF('landscape', 'pt', 'a4');
+      doc.setFontSize(15);
+      doc.text(`${activeSourceTab} Recommendations: ${study?.studyName || ''}`, 40, 36);
+      const head = activeSourceTab === 'LOPA'
+        ? [['#', 'Node', 'Scenario', 'Initiating Event', 'Recommendation', 'Rec PFD', 'Target SIL', 'Residual SIL', 'Remarks']]
+        : [['#', 'Barrier', 'Top Event', 'Section', 'Type', 'Recommendation', 'Action By', 'Target Date', 'Status', 'Remarks']];
+      const body = activeSourceTab === 'LOPA'
+        ? filteredLopaRecommendations.map(r => [r.recNo, r.nodeName, r.scenarioText, r.ieText, r.description, String(r.credit ?? ''), r.requiredSil, r.residualSil, r.remarks])
+        : filteredBowtieRecommendations.map(r => [r.recNo, r.barrierNo, r.eventName, r.section, r.barrierType, r.recommendation, r.action_by, r.target_completion, r.status, r.remark]);
+      doc.autoTable({ startY: 50, head, body, theme: 'grid', styles: { fontSize: 7, cellPadding: 4 }, headStyles: { fillColor: [30, 58, 138], textColor: 255 } });
+      const safeStudyName = (study?.studyName || 'Study').replace(/[/\\?%*:|"<>]/g, '_').trim();
+      doc.save(`${activeSourceTab}_Recommendations_${safeStudyName}.pdf`);
+      return;
+    }
+
     exportRecommendationsOnlyPDF({
       study,
       uniqueRecommendations: filteredRecommendations,
@@ -685,10 +987,36 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
   // Export Recommendation Sheet to CSV (Issue 9)
   const exportToCSV = () => {
     try {
-      const colHeaders = columns.map(c => `"${c.label.replace(/"/g, '""')}"`);
-      let csv = `"REC NO","RECOMMENDATION STATEMENT","NODE","DEVIATION","CAUSE","CONSEQUENCE","INHERENT S","INHERENT L","INHERENT RR","MITIGATED S","MITIGATED L","MITIGATED RR","RESIDUAL S","RESIDUAL L","RESIDUAL RR",${colHeaders.join(',')}\n`;
-
       const escape = (str) => `"${(str || '').toString().replace(/"/g, '""')}"`;
+      const safeStudyName = (study.studyName || 'Study').replace(/[/\\?%*:|"<>]/g, '_').trim();
+      if (activeSourceTab === 'LOPA') {
+        let csv = `"REC NO","NODE","SCENARIO","INITIATING EVENT","RECOMMENDATION","REC CREDIT","TARGET SIL","RESIDUAL SIL","REMARKS"\n`;
+        filteredLopaRecommendations.forEach(r => {
+          csv += [escape(r.recNo), escape(r.nodeName), escape(r.scenarioText), escape(r.ieText), escape(r.description), escape(r.credit), escape(r.requiredSil), escape(r.residualSil), escape(r.remarks)].join(',') + '\n';
+        });
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `LOPA_Recommendations_${safeStudyName}.csv`;
+        link.click();
+        return;
+      }
+      if (activeSourceTab === 'BOWTIE') {
+        let csv = `"REC NO","BARRIER NO","TOP EVENT","SECTION","TYPE","BARRIER","RECOMMENDATION","ACTION BY","TARGET DATE","STATUS","REMARKS"\n`;
+        filteredBowtieRecommendations.forEach(r => {
+          csv += [escape(r.recNo), escape(r.barrierNo), escape(r.eventName), escape(r.section), escape(r.barrierType), escape(r.barrierDesc), escape(r.recommendation), escape(r.action_by), escape(r.target_completion), escape(r.status), escape(r.remark)].join(',') + '\n';
+        });
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `BowTie_Recommendations_${safeStudyName}.csv`;
+        link.click();
+        return;
+      }
+
+      const colHeaders = columns.map(c => `"${c.label.replace(/"/g, '""')}"`);
+      let csv = `"REC NO","RECOMMENDATION STATEMENT","NODE","DEVIATION","CAUSE","CONSEQUENCE","INHERENT S","INHERENT L","INHERENT RR","MITIGATED S","MITIGATED L","MITIGATED RR","RESIDUAL S","RESIDUAL L","RESIDUAL RR","REMARKS",${colHeaders.join(',')}\n`;
+
       uniqueRecommendations.forEach((sc) => {
         const recNo = sc.displayRecNo || recNumberMap[sc._id] || '';
         const nodeDesc = sc.nodeNames?.join(', ') || sc.nodeId?.description || 'General Node';
@@ -712,6 +1040,7 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
           escape(resS),
           escape(resL),
           escape(resRR),
+          escape(sc.remarks),
           ...customCells
         ].join(',') + '\n';
       });
@@ -719,7 +1048,6 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
-      const safeStudyName = (study.studyName || 'Study').replace(/[/\\?%*:|"<>]/g, '_').trim();
       link.download = `Recommendations_Registry_${safeStudyName}.csv`;
       link.click();
     } catch (err) {
@@ -735,77 +1063,150 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
   return (
     <StudyLayout activeTab="recommendations" onBack={onBack} onNavigate={onNavigate} theme={theme} toggleTheme={toggleTheme}>
       <div className="dynamic-container">
-        <div className="dynamic-header">
-          <h2>RECOMMENDATIONS REGISTRY</h2>
+        <div className="rec-hero-header">
+          <div className="rec-hero-title-wrap">
+            <h2 className="rec-hero-title">🎯 RECOMMENDATIONS REGISTRY</h2>
+            <span className="rec-hero-subtitle">
+              Unified Recommendation Tracker across PHA Worksheet, LOPA &amp; BowTie Analysis
+            </span>
+          </div>
+
           <span className="editable-indicator-badge">✏️ Highlighted fields are editable</span>
         </div>
 
-        <div className="dynamic-toolbar" style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <input 
-            type="text" 
-            className="registry-search-input" 
-            placeholder="🔍 Search recommendation, node, #..." 
-            value={searchTerm} 
-            onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }} 
-          />
-          {canEdit && (
-            <ManualSaveButton
-              saveState={saveState}
-              dirtyCount={dirtyCount}
-              lastSavedAt={lastSavedAt}
-              saveError={saveError}
-              onSave={handleManualSave}
+        <div className="rec-tabs-bar">
+          <div className="rec-source-tabs">
+            {[
+              { id: 'PHA', cls: 'tab-pha', icon: '📋', title: 'PHA', sub: 'HAZOP / Worksheet', count: uniqueRecommendations.length },
+              { id: 'LOPA', cls: 'tab-lopa', icon: '🛡️', title: 'LOPA', sub: 'IPLs & Target SIL', count: lopaRecommendations.length },
+              { id: 'BOWTIE', cls: 'tab-bowtie', icon: '🎀', title: 'BOWTIE', sub: 'Barrier Controls', count: bowtieRecommendations.length }
+            ].map(tab => {
+              const isActive = activeSourceTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`rec-source-tab ${tab.cls} ${isActive ? 'active' : ''}`}
+                  onClick={() => { setActiveSourceTab(tab.id); setCurrentPage(1); }}
+                >
+                  <div className="rec-tab-left">
+                    <span className="rec-tab-icon">{tab.icon}</span>
+                    <div className="rec-tab-text">
+                      <span className="rec-tab-title">{tab.title}</span>
+                      <span className="rec-tab-sub">{tab.sub}</span>
+                    </div>
+                  </div>
+                  <span className="rec-tab-count">{tab.count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div className="rec-kpi-pill">
+              <span>📌 Total Study Recs:</span>
+              <strong style={{ color: '#0f172a' }}>
+                {uniqueRecommendations.length + lopaRecommendations.length + bowtieRecommendations.length}
+              </strong>
+            </div>
+            {activeSourceTab === 'BOWTIE' && (
+              <div className="rec-kpi-pill">
+                <span>🟢 Closed / Open:</span>
+                <strong>
+                  {bowtieRecommendations.filter(b => b.status === 'Closed').length} / {bowtieRecommendations.filter(b => b.status !== 'Closed').length}
+                </strong>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="rec-toolbar">
+          <div className="rec-toolbar-left">
+            <input 
+              type="text" 
+              className="registry-search-input" 
+              placeholder={`🔍 Search ${activeSourceTab} recommendations, node, #...`}
+              value={searchTerm} 
+              onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }} 
             />
-          )}
-          {canEdit && (
-            <button className="btn-manage-columns" onClick={() => setIsManageColumnsOpen(true)}>
-              <span className="icon">◫</span> MANAGE COLUMNS
-            </button>
-          )}
-          {canEdit && (
+            {activeSourceTab !== 'BOWTIE' && nodes.length > 0 && (
+              <select
+                className="rec-node-filter-select"
+                value={selectedNodeFilter}
+                onChange={(e) => { setSelectedNodeFilter(e.target.value); setCurrentPage(1); }}
+                title="Filter by Node"
+              >
+                <option value="ALL">All Nodes ({nodes.length})</option>
+                {nodes.map((n, idx) => (
+                  <option key={n._id} value={n._id}>
+                    {idx + 1}. {n.description || `Node ${idx + 1}`}
+                  </option>
+                ))}
+              </select>
+            )}
+            {canEdit && (
+              <ManualSaveButton
+                saveState={saveState}
+                dirtyCount={dirtyCount}
+                lastSavedAt={lastSavedAt}
+                saveError={saveError}
+                onSave={handleManualSave}
+              />
+            )}
+          </div>
+
+          <div className="rec-toolbar-right">
+            {canEdit && activeSourceTab === 'PHA' && (
+              <button className="btn-manage-columns" onClick={() => setIsManageColumnsOpen(true)}>
+                <span className="icon">◫</span> MANAGE COLUMNS
+              </button>
+            )}
+            {canEdit && activeSourceTab === 'PHA' && (
+              <button 
+                className="btn-manage-columns" 
+                onClick={handleUndo} 
+                disabled={undoStack.length === 0}
+                title={undoStack.length > 0 ? `Undo ${undoStack[undoStack.length - 1].description}` : 'Undo'}
+                style={{ 
+                  backgroundColor: undoStack.length > 0 ? '#2563eb' : '#64748b', 
+                  color: '#ffffff', 
+                  border: 'none',
+                  opacity: undoStack.length > 0 ? 1 : 0.55
+                }}
+              >
+                ↩️ UNDO {undoStack.length > 0 ? `(${undoStack.length})` : ''}
+              </button>
+            )}
             <button 
               className="btn-manage-columns" 
-              onClick={handleUndo} 
-              disabled={undoStack.length === 0}
-              title={undoStack.length > 0 ? `Undo ${undoStack[undoStack.length - 1].description}` : 'Undo'}
-              style={{ 
-                backgroundColor: undoStack.length > 0 ? '#2563eb' : '#64748b', 
-                color: '#ffffff', 
-                border: 'none',
-                opacity: undoStack.length > 0 ? 1 : 0.6
-              }}
+              onClick={exportToExcel}
+              style={{ backgroundColor: '#10b981', color: '#ffffff', border: 'none' }}
+              title="Export Active Tab Recommendations to Excel"
             >
-              ↩️ UNDO {undoStack.length > 0 ? `(${undoStack.length})` : ''}
+              📥 EXPORT EXCEL
             </button>
-          )}
-          <button 
-            className="btn-manage-columns" 
-            onClick={exportToExcel}
-            style={{ backgroundColor: '#10b981', color: '#ffffff', border: 'none' }}
-            title="Export Recommendations to Excel with Colored Risk Ranking"
-          >
-            📥 EXPORT EXCEL
-          </button>
-          <button 
-            className="btn-manage-columns" 
-            onClick={exportToPDF}
-            style={{ backgroundColor: '#dc2626', color: '#ffffff', border: 'none' }}
-            title="Export Only Recommendations to Formatted PDF"
-          >
-            📥 EXPORT PDF
-          </button>
-          <button 
-            className="btn-manage-columns" 
-            onClick={exportToCSV}
-            style={{ backgroundColor: '#0284c7', color: '#ffffff', border: 'none' }}
-            title="Export Recommendations to CSV"
-          >
-            📥 EXPORT CSV
-          </button>
+            <button 
+              className="btn-manage-columns" 
+              onClick={exportToPDF}
+              style={{ backgroundColor: '#dc2626', color: '#ffffff', border: 'none' }}
+              title="Export Active Tab Recommendations to Formatted PDF"
+            >
+              📥 EXPORT PDF
+            </button>
+            <button 
+              className="btn-manage-columns" 
+              onClick={exportToCSV}
+              style={{ backgroundColor: '#0284c7', color: '#ffffff', border: 'none' }}
+              title="Export Active Tab Recommendations to CSV"
+            >
+              📥 EXPORT CSV
+            </button>
+          </div>
         </div>
 
         <div className="dynamic-table-wrapper">
-          <table className="dynamic-table">
+          {activeSourceTab === 'PHA' && (
+          <table className="dynamic-table rec-table">
             <thead>
               <tr>
                 <th rowSpan={2} style={{width:'60px', textAlign:'center'}}>#</th>
@@ -817,7 +1218,7 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
                 <th colSpan={3} className="th-risk-inherent" style={{textAlign: 'center', borderRight: '1px solid rgba(255,255,255,0.2)'}}>INHERENT RISK</th>
                 <th colSpan={3} className="th-risk-mitigated" style={{textAlign: 'center', borderRight: '1px solid rgba(255,255,255,0.2)'}}>MITIGATED RISK</th>
                 <th colSpan={3} className="th-risk-residual" style={{textAlign: 'center', borderRight: '1px solid rgba(255,255,255,0.2)'}}>RESIDUAL RISK</th>
-                
+                <th rowSpan={2} className="col-custom" style={{width: '210px'}}>REMARKS</th>
                 <th rowSpan={2} style={{width: '90px', textAlign: 'center'}}>ACTIONS</th>
                 {columns.map(col => (
                   <th key={col.id} rowSpan={2} className="col-custom">{col.label}</th>
@@ -852,14 +1253,16 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
                 return (
                   <React.Fragment key={sc._id}>
                     {isNewNode && (
-                      <tr style={{ backgroundColor: '#f1f5f9', fontWeight: 'bold' }}>
-                        <td colSpan={(scenarios.some(s => !!s.isBowtie || !!s.additionalProtectionType) ? 13 : 12) + columns.length} style={{ padding: '8px 12px', color: '#0f172a', fontSize: '12px' }}>
+                      <tr className="rec-node-banner">
+                        <td colSpan={(scenarios.some(s => !!s.isBowtie || !!s.additionalProtectionType) ? 14 : 13) + columns.length}>
                           📁 NODE: {sc.nodeId?.description || 'General Node'}
                         </td>
                       </tr>
                     )}
                     <tr id={`rec-row-${sc._id}`}>
-                      <td style={{textAlign:'center', fontWeight:'bold', color:'#0369a1'}}>{recNo}</td>
+                      <td style={{textAlign:'center', verticalAlign:'middle'}}>
+                        <span className="rec-id-badge pha">{recNo}</span>
+                      </td>
                       <td className="col-custom">
                         <AutoResizeTextarea disabled={!canEdit} dataGramm="false" spellCheck={true} 
                           value={sc.additionalProtection || ''} 
@@ -1015,27 +1418,40 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
                       }}>
                         {sc.residualRiskRR || ((resS && sc.residualRiskL) ? calculateRiskScore(resS, sc.residualRiskL) : '')}
                       </td>
-                      <td style={{textAlign: 'center', whiteSpace: 'nowrap'}}>
-                        <span 
-                          title="Go to Worksheet" 
-                          onClick={() => {
-                            if (sc.nodeId?._id) localStorage.setItem('targetNodeId', sc.nodeId._id);
-                            if (sc._id) localStorage.setItem('targetScenarioId', sc._id);
-                            onNavigate('pha-worksheets');
-                          }} 
-                          style={{cursor: 'pointer', color: '#0ea5e9', fontSize: '13px', textDecoration: 'underline', marginRight: '8px'}}
-                        >
-                          View
-                        </span>
-                        {canEdit && (
-                          <span
-                            title="Delete Recommendation"
-                            onClick={() => handleDeleteRecommendation(sc)}
-                            style={{cursor: 'pointer', color: '#ef4444', fontSize: '14px'}}
+                      <td className="col-custom">
+                        <AutoResizeTextarea disabled={!canEdit} dataGramm="false" spellCheck={true}
+                          value={sc.remarks || ''}
+                          onChange={(e) => handleCellChange(sc._id, 'remarks', e.target.value)}
+                          onBlur={(e) => handleBlur(sc._id, 'remarks', e.target.value)}
+                          placeholder="Add remarks..."
+                          minHeight={36}
+                        />
+                      </td>
+                      <td style={{textAlign: 'center', whiteSpace: 'nowrap', verticalAlign: 'middle'}}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                          <button
+                            type="button"
+                            className="rec-action-btn view"
+                            title="Go to PHA Worksheet"
+                            onClick={() => {
+                              if (sc.nodeId?._id) localStorage.setItem('targetNodeId', sc.nodeId._id);
+                              if (sc._id) localStorage.setItem('targetScenarioId', sc._id);
+                              onNavigate('pha-worksheets');
+                            }}
                           >
-                            🗑️
-                          </span>
-                        )}
+                            ↗ View
+                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="rec-action-btn delete"
+                              title="Delete Recommendation"
+                              onClick={() => handleDeleteRecommendation(sc)}
+                            >
+                              🗑️
+                            </button>
+                          )}
+                        </div>
                       </td>
                       {columns.map(col => (
                         <td key={col.id} className="col-custom">
@@ -1048,15 +1464,251 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
               })}
             </tbody>
           </table>
+          )}
+
+          {activeSourceTab === 'LOPA' && (
+          <table className="dynamic-table rec-table">
+            <thead>
+              <tr>
+                <th style={{ width: '65px', textAlign: 'center' }}>#</th>
+                <th className="col-node">NODE</th>
+                <th className="col-cons">SCENARIO / CONSEQUENCE</th>
+                <th className="col-cause">INITIATING EVENT</th>
+                <th className="col-rec">LOPA RECOMMENDATION / PROPOSED SIF</th>
+                <th style={{ width: '95px', textAlign: 'center' }}>REC CREDIT / PFD</th>
+                <th style={{ width: '90px', textAlign: 'center' }}>TARGET SIL</th>
+                <th style={{ width: '95px', textAlign: 'center' }}>RESIDUAL SIL</th>
+                <th className="col-custom" style={{ width: '210px' }}>REMARKS</th>
+                <th style={{ width: '90px', textAlign: 'center' }}>ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {!loading && paginatedLopaRecommendations.length === 0 && (
+                <tr>
+                  <td colSpan={10} style={{ textAlign: 'center', padding: '40px 20px', color: '#64748b' }}>
+                    No LOPA recommendations found. Add recommendations in the <strong>LOPA Worksheet</strong> and they will appear here automatically.
+                  </td>
+                </tr>
+              )}
+              {!loading && paginatedLopaRecommendations.map((item) => (
+                <tr key={item.key}>
+                  <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>
+                    <span className="rec-id-badge lopa">{item.recNo}</span>
+                  </td>
+                  <td className="col-node">{item.nodeName}</td>
+                  <td className="col-cons">{item.scenarioText}</td>
+                  <td className="col-cause">{item.ieText}</td>
+                  <td className="col-rec">
+                    <AutoResizeTextarea
+                      disabled={!canEdit}
+                      dataGramm="false"
+                      spellCheck={true}
+                      value={item.description}
+                      onChange={(e) => handleLopaRecChange(item.scenarioId, item.recIdx, 'description', e.target.value)}
+                      onBlur={() => handleLopaRecBlur(item.scenarioId)}
+                      minHeight={36}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      disabled={!canEdit}
+                      type="number"
+                      step="any"
+                      style={{ textAlign: 'center' }}
+                      value={item.credit}
+                      onChange={(e) => handleLopaRecChange(item.scenarioId, item.recIdx, 'credit', e.target.value)}
+                      onBlur={() => handleLopaRecBlur(item.scenarioId)}
+                    />
+                  </td>
+                  <td style={{ textAlign: 'center', fontWeight: '700' }}>{item.requiredSil || '-'}</td>
+                  <td style={{ textAlign: 'center', fontWeight: '700', color: '#047857' }}>{item.residualSil || '-'}</td>
+                  <td className="col-custom">
+                    <AutoResizeTextarea
+                      disabled={!canEdit}
+                      dataGramm="false"
+                      spellCheck={true}
+                      placeholder="Add remarks..."
+                      value={item.remarks}
+                      onChange={(e) => handleLopaRecChange(item.scenarioId, item.recIdx, 'remarks', e.target.value, true)}
+                      onBlur={() => handleLopaRecBlur(item.scenarioId)}
+                      minHeight={36}
+                    />
+                  </td>
+                  <td style={{ textAlign: 'center', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                      <button
+                        type="button"
+                        className="rec-action-btn view"
+                        title="Open LOPA Worksheet"
+                        onClick={() => onNavigate('lopa')}
+                      >
+                        ↗ View
+                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="rec-action-btn delete"
+                          title="Delete LOPA Recommendation"
+                          onClick={() => handleDeleteLopaRecommendation(item)}
+                        >
+                          🗑️
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          )}
+
+          {activeSourceTab === 'BOWTIE' && (
+          <table className="dynamic-table rec-table">
+            <thead>
+              <tr>
+                <th style={{ width: '65px', textAlign: 'center' }}>#</th>
+                <th style={{ width: '85px', textAlign: 'center' }}>BARRIER NO</th>
+                <th className="col-node">TOP EVENT / SECTION</th>
+                <th style={{ width: '115px', textAlign: 'center' }}>TYPE</th>
+                <th className="col-safe">BARRIER</th>
+                <th className="col-rec">RECOMMENDATION STATEMENT</th>
+                <th style={{ width: '140px' }}>ACTION BY</th>
+                <th style={{ width: '130px' }}>TARGET DATE</th>
+                <th style={{ width: '115px' }}>STATUS</th>
+                <th className="col-custom" style={{ width: '200px' }}>REMARKS</th>
+                <th style={{ width: '90px', textAlign: 'center' }}>ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {!loading && paginatedBowtieRecommendations.length === 0 && (
+                <tr>
+                  <td colSpan={11} style={{ textAlign: 'center', padding: '40px 20px', color: '#64748b' }}>
+                    No BowTie recommendations found. Add recommendations to barriers in <strong>BowTie Analysis</strong> and they will appear here automatically.
+                  </td>
+                </tr>
+              )}
+              {!loading && paginatedBowtieRecommendations.map((item) => (
+                <tr key={item.key}>
+                  <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>
+                    <span className="rec-id-badge bowtie">{item.recNo}</span>
+                  </td>
+                  <td style={{ textAlign: 'center', fontWeight: '700' }}>{item.barrierNo}</td>
+                  <td className="col-node">
+                    <div style={{ fontWeight: 700 }}>{item.eventName}</div>
+                    <div style={{ fontSize: '11px', color: '#64748b' }}>{item.section}</div>
+                  </td>
+                  <td style={{ textAlign: 'center' }}>
+                    <span style={{
+                      padding: '2px 7px',
+                      borderRadius: '4px',
+                      fontSize: '11px',
+                      fontWeight: '700',
+                      background: item.barrierType.startsWith('Preventive') ? '#dbeafe' : '#ede9fe',
+                      color: item.barrierType.startsWith('Preventive') ? '#1d4ed8' : '#6d28d9'
+                    }}>
+                      {item.barrierType}
+                    </span>
+                  </td>
+                  <td className="col-safe">
+                    <div>{item.barrierDesc || '-'}</div>
+                    {item.branchName && <div style={{ fontSize: '11px', color: '#64748b' }}>{item.branchName}</div>}
+                  </td>
+                  <td className="col-rec">
+                    <AutoResizeTextarea
+                      disabled={!canEdit}
+                      dataGramm="false"
+                      spellCheck={true}
+                      value={item.recommendation}
+                      onChange={(e) => handleBowtieRecChange(item.bowtieId, item.barrierId, 'recommendation', e.target.value)}
+                      onBlur={() => handleBowtieRecBlur(item.bowtieId, item.barrierId)}
+                      minHeight={36}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      disabled={!canEdit}
+                      type="text"
+                      placeholder="Action by..."
+                      value={item.action_by}
+                      onChange={(e) => handleBowtieRecChange(item.bowtieId, item.barrierId, 'action_by', e.target.value)}
+                      onBlur={() => handleBowtieRecBlur(item.bowtieId, item.barrierId)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      disabled={!canEdit}
+                      type="date"
+                      value={item.target_completion}
+                      onChange={(e) => handleBowtieRecChange(item.bowtieId, item.barrierId, 'target_completion', e.target.value)}
+                      onBlur={() => handleBowtieRecBlur(item.bowtieId, item.barrierId)}
+                    />
+                  </td>
+                  <td>
+                    <select
+                      disabled={!canEdit}
+                      value={item.status}
+                      onChange={(e) => {
+                        handleBowtieRecChange(item.bowtieId, item.barrierId, 'status', e.target.value);
+                        handleBowtieRecBlur(item.bowtieId, item.barrierId);
+                      }}
+                    >
+                      <option value="Open">Open</option>
+                      <option value="In Progress">In Progress</option>
+                      <option value="Closed">Closed</option>
+                    </select>
+                  </td>
+                  <td className="col-custom">
+                    <AutoResizeTextarea
+                      disabled={!canEdit}
+                      dataGramm="false"
+                      spellCheck={true}
+                      placeholder="Add remarks..."
+                      value={item.remark}
+                      onChange={(e) => handleBowtieRecChange(item.bowtieId, item.barrierId, 'remark', e.target.value)}
+                      onBlur={() => handleBowtieRecBlur(item.bowtieId, item.barrierId)}
+                      minHeight={36}
+                    />
+                  </td>
+                  <td style={{ textAlign: 'center', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                      <button
+                        type="button"
+                        className="rec-action-btn view"
+                        title="Open BowTie Analysis"
+                        onClick={() => {
+                          if (item.consequenceGroupId) {
+                            localStorage.setItem('bowtie_focus_consequence_group', item.consequenceGroupId);
+                          }
+                          onNavigate('bowtie');
+                        }}
+                      >
+                        ↗ View
+                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="rec-action-btn delete"
+                          title="Clear BowTie Recommendation"
+                          onClick={() => handleDeleteBowtieRecommendation(item)}
+                        >
+                          🗑️
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          )}
         </div>
 
         {/* Pagination Controls */}
-        {filteredRecommendations.length > 0 && (
+        {activeItemsList.length > 0 && (
           <div className="registry-pagination-bar">
             <div className="registry-pagination-info">
               <span>
-                Showing {pageSize === 'all' ? 1 : Math.min((currentPage - 1) * pageSize + 1, filteredRecommendations.length)} to {pageSize === 'all' ? filteredRecommendations.length : Math.min(currentPage * pageSize, filteredRecommendations.length)} of {filteredRecommendations.length} recommendations
-                {searchTerm && ` (filtered from ${uniqueRecommendations.length})`}
+                Showing {pageSize === 'all' ? 1 : Math.min((currentPage - 1) * pageSize + 1, activeItemsList.length)} to {pageSize === 'all' ? activeItemsList.length : Math.min(currentPage * pageSize, activeItemsList.length)} of {activeItemsList.length} {activeSourceTab} recommendations
               </span>
               <div className="registry-pagination-pagesize">
                 <label>Rows per page:</label>

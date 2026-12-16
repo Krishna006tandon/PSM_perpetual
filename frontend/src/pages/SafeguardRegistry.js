@@ -4,6 +4,7 @@ import ManageColumnsModal from '../components/ManageColumnsModal';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
+import { sortStudyScenarios, buildStudySafeguardRegistry } from '../utils/recommendationUtils';
 import './DynamicRegistry.css';
 
 const API_BASE = (process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in').replace(/\/$/, '');
@@ -289,18 +290,28 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
     );
   };
 
+  const sortedScenarios = useMemo(() => {
+    return sortStudyScenarios(scenarios, nodes);
+  }, [scenarios, nodes]);
+
+  const { safeguardNumberMap } = useMemo(() => {
+    return buildStudySafeguardRegistry(sortedScenarios);
+  }, [sortedScenarios]);
+
   const filteredScenarios = useMemo(() => {
-    if (!searchTerm.trim()) return scenarios;
+    if (!searchTerm.trim()) return sortedScenarios;
     const term = searchTerm.toLowerCase();
-    return scenarios.filter(sc => {
+    return sortedScenarios.filter(sc => {
+      const sgNo = (safeguardNumberMap[sc._id] || '').toLowerCase();
       const node = (sc.nodeId?.description || '').toLowerCase();
       const dev = (sc.deviationId?.deviationAuto || '').toLowerCase();
       const cause = (sc.causeId?.description || '').toLowerCase();
       const cons = (sc.consequencesImmediate || '').toLowerCase();
       const safe = (sc.presentProtection || '').toLowerCase();
-      return node.includes(term) || dev.includes(term) || cause.includes(term) || cons.includes(term) || safe.includes(term);
+      const rem = (sc.safeguardData?.remarks || '').toLowerCase();
+      return sgNo.includes(term) || node.includes(term) || dev.includes(term) || cause.includes(term) || cons.includes(term) || safe.includes(term) || rem.includes(term);
     });
-  }, [scenarios, searchTerm]);
+  }, [sortedScenarios, safeguardNumberMap, searchTerm]);
 
   const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(filteredScenarios.length / pageSize));
 
@@ -360,6 +371,7 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
                 <th className="col-custom">OWNER</th>
                 <th className="col-custom">MAINTENANCE STRATEGY</th>
                 <th className="col-custom">MAINTENANCE FREQUENCY</th>
+                <th className="col-custom">REMARKS</th>
                 {columns.map(col => (
                   <th key={col.id} className="col-custom">{col.label}</th>
                 ))}
@@ -368,9 +380,10 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
             <tbody>
               {!loading && paginatedScenarios.map((sc, index) => {
                 const globalIndex = pageSize === 'all' ? index + 1 : (currentPage - 1) * pageSize + index + 1;
+                const safeNo = safeguardNumberMap[sc._id] || `SG${globalIndex}`;
                 return (
                 <tr key={sc._id}>
-                  <td style={{textAlign:'center'}}>{globalIndex}</td>
+                  <td style={{textAlign:'center', fontWeight:'bold', color:'#0369a1'}}>{safeNo}</td>
                   <td className="col-node">{sc.nodeId?.description || ''}</td>
                   <td className="col-dev">{sc.deviationId?.deviationAuto || ''}</td>
                   <td className="col-cause">{sc.causeId?.description || ''}</td>
@@ -455,6 +468,18 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
                       onBlur={(e) => handleBlur(sc._id, 'maintenanceFrequency', e.target.value, true)}
                       minHeight={36}
                       placeholder="Maintenance frequency..."
+                    />
+                  </td>
+                  <td className="col-custom">
+                    <AutoResizeTextarea
+                      disabled={!canEdit}
+                      dataGramm="false"
+                      spellCheck={true}
+                      value={(sc.safeguardData && sc.safeguardData.remarks) || ''}
+                      onChange={(e) => handleCellChange(sc._id, 'remarks', e.target.value, true)}
+                      onBlur={(e) => handleBlur(sc._id, 'remarks', e.target.value, true)}
+                      minHeight={36}
+                      placeholder="Add safeguard remarks..."
                     />
                   </td>
                   {columns.map(col => (

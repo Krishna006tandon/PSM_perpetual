@@ -41,7 +41,7 @@ export const UNIVERSAL_PHA_FIELD_GROUPS = [
   {
     group: 'Safeguards & Recommendations',
     options: [
-      { id: 'presentProtection', label: 'Safeguards (Existing Protection)' },
+      { id: 'presentProtection', label: 'Safeguards' },
       { id: 'additionalProtection', label: 'Recommendations (Additional Protection)' },
       { id: 'allProtections', label: 'Both Safeguards & Recommendations' }
     ]

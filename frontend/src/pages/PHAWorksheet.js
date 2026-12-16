@@ -152,7 +152,7 @@ export const scenariosToTSV = (scList) => {
     'INHERENT S',
     'INHERENT L',
     'INHERENT RR',
-    'PRESENT / PLANNED PROTECTION (SAFEGUARDS)',
+    'EXISTING PROTECTION (SAFEGUARDS)',
     'MITIGATED S',
     'MITIGATED L',
     'MITIGATED RR',
@@ -3418,7 +3418,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
             inherentRiskS: row['INHERENT RISK S'] || '',
             inherentRiskL: row['INHERENT RISK L'] || '',
             inherentRiskRR: inRiskRR,
-            presentProtection: row['PRESENT/PLANNED PROTECTION'] || '',
+            presentProtection: row['EXISTING PROTECTION'] || row['EXISTING PROTECTION (SAFEGUARDS)'] || row['PRESENT/PLANNED PROTECTION'] || row['PRESENT / PLANNED PROTECTION'] || '',
             mitigatedRiskS: row['MITIGATED RISK S'] || '',
             mitigatedRiskL: row['MITIGATED RISK L'] || '',
             mitigatedRiskRR: mitRiskRR,
@@ -3475,7 +3475,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       }
 
       const csvHasBowtie = rowsToExport.some(s => !!s.isBowtie || (s.safeguardType && s.safeguardType !== '') || (s.additionalProtectionType && s.additionalProtectionType !== ''));
-      let csv = `${exportAll ? 'NODE,' : ''}SR.,DEVIATION (PARAM),DEVIATION (MATERIAL),DEVIATION (EQUIPMENT),DEVIATION (INSTRUMENT),DEVIATION,CAUSE,CONSEQUENCE (IMMEDIATE),CONSEQUENCE (ULTIMATE),CAT,INHERENT RISK S,INHERENT RISK L,INHERENT RISK RR,PRESENT/PLANNED PROTECTION,${csvHasBowtie ? 'SAFEGUARD TYPE (P/M),' : ''}MITIGATED RISK S,MITIGATED RISK L,MITIGATED RISK RR,ADDITIONAL PROTECTION (REC),${csvHasBowtie ? 'REC TYPE (P/M),' : ''}RESIDUAL RISK S,RESIDUAL RISK L,RESIDUAL RISK RR,REMARKS,STATUS,LOPA,BOWTIE\n`;
+      let csv = `${exportAll ? 'NODE,' : ''}SR.,DEVIATION (PARAM),DEVIATION (MATERIAL),DEVIATION (EQUIPMENT),DEVIATION (INSTRUMENT),DEVIATION,CAUSE,CONSEQUENCE (IMMEDIATE),CONSEQUENCE (ULTIMATE),CAT,INHERENT RISK S,INHERENT RISK L,INHERENT RISK RR,EXISTING PROTECTION,${csvHasBowtie ? 'SAFEGUARD TYPE (P/M),' : ''}MITIGATED RISK S,MITIGATED RISK L,MITIGATED RISK RR,ADDITIONAL PROTECTION (REC),${csvHasBowtie ? 'REC TYPE (P/M),' : ''}RESIDUAL RISK S,RESIDUAL RISK L,RESIDUAL RISK RR,REMARKS,STATUS,LOPA,BOWTIE\n`;
       let devCounter = 0;
       let causeCounter = 0;
       let consCounter = 0;
@@ -3675,7 +3675,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                 <th colspan="2">CONSEQUENCES</th>
                 <th rowspan="2">CAT</th>
                 <th colspan="3">INHERENT RISK</th>
-                <th rowspan="2">PRESENT / PLANNED PROTECTION (SAFEGUARDS)</th>
+                <th rowspan="2">EXISTING PROTECTION (SAFEGUARDS)</th>
                 ${excelHasBowtie ? '<th rowspan="2">TYPE (P/M)</th>' : ''}
                 <th colspan="3">MITIGATED RISK</th>
                 <th rowspan="2">ADDITIONAL PROTECTION (RECOMMENDATIONS)</th>
@@ -5249,7 +5249,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
                 <th className="th-primary th-risk-inherent" colSpan={3} style={{borderBottom: 'none'}}>INHERENT RISK</th>
                 
                 <th className="th-primary w-protection" rowSpan={2}>
-                  PRESENT / PLANNED PROTECTION<br/><span style={{fontSize:'8px', fontWeight:'normal'}}>(Safeguards / IPLs)</span>
+                  EXISTING PROTECTION<br/><span style={{fontSize:'8px', fontWeight:'normal'}}>(Safeguards / IPLs)</span>
                   {renderColResizer('protection')}
                 </th>
                 {hasAnyBowtie && (

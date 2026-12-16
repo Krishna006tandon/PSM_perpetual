@@ -171,7 +171,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit,
       if (!res.ok) throw new Error('Failed to fetch export data');
       const data = await res.json();
 
-      let csv = "NODE,SR.,DEVIATION (PARAM),DEVIATION (MATERIAL),DEVIATION (EQUIPMENT),DEVIATION (INSTRUMENT),DEVIATION,CAUSE,CONSEQUENCE (IMMEDIATE),CONSEQUENCE (ULTIMATE),CAT,INHERENT RISK S,INHERENT RISK L,INHERENT RISK RR,PRESENT/PLANNED PROTECTION,MITIGATED RISK S,MITIGATED RISK L,MITIGATED RISK RR,ADDITIONAL PROTECTION (REC),RESIDUAL RISK S,RESIDUAL RISK L,RESIDUAL RISK RR,REMARKS,STATUS\n";
+      let csv = "NODE,SR.,DEVIATION (PARAM),DEVIATION (MATERIAL),DEVIATION (EQUIPMENT),DEVIATION (INSTRUMENT),DEVIATION,CAUSE,CONSEQUENCE (IMMEDIATE),CONSEQUENCE (ULTIMATE),CAT,INHERENT RISK S,INHERENT RISK L,INHERENT RISK RR,EXISTING PROTECTION,MITIGATED RISK S,MITIGATED RISK L,MITIGATED RISK RR,ADDITIONAL PROTECTION (REC),RESIDUAL RISK S,RESIDUAL RISK L,RESIDUAL RISK RR,REMARKS,STATUS\n";
       const escape = (str) => `"${(str || '').toString().replace(/"/g, '""')}"`;
 
       let devCounter = 0;
@@ -377,7 +377,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit,
                 <th rowspan="2">CONSEQUENCES</th>
                 <th rowspan="2">CAT</th>
                 <th colspan="3">INHERENT RISK</th>
-                <th rowspan="2">PRESENT PROTECTION (SAFEGUARDS)</th>
+                <th rowspan="2">EXISTING PROTECTION (SAFEGUARDS)</th>
                 <th colspan="3">MITIGATED RISK</th>
                 <th rowspan="2">ADDITIONAL PROTECTION (RECOMMENDATIONS)</th>
                 <th colspan="3">RESIDUAL RISK</th>

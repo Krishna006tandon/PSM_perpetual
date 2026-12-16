@@ -353,7 +353,7 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
                 <th className="col-dev">DEVIATION</th>
                 <th className="col-cause">CAUSE</th>
                 <th className="col-cons">CONSEQUENCE</th>
-                <th className="col-custom">PRESENT PROTECTION (SAFEGUARDS)</th>
+                <th className="col-custom">EXISTING PROTECTION (SAFEGUARDS)</th>
                 {scenarios.some(s => !!s.isBowtie || !!s.safeguardType) && (
                   <th style={{ width: '80px', minWidth: '80px', textAlign: 'center' }}>TYPE (P/M)</th>
                 )}

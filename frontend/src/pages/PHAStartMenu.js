@@ -332,7 +332,7 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit, isAdmin }) => {
             inherentRiskS: row['INHERENT RISK S'] || '',
             inherentRiskL: row['INHERENT RISK L'] || '',
             inherentRiskRR: inRiskRR,
-            presentProtection: row['PRESENT/PLANNED PROTECTION'] || '',
+            presentProtection: row['EXISTING PROTECTION'] || row['EXISTING PROTECTION (SAFEGUARDS)'] || row['PRESENT/PLANNED PROTECTION'] || row['PRESENT / PLANNED PROTECTION'] || '',
             mitigatedRiskS: row['MITIGATED RISK S'] || '',
             mitigatedRiskL: row['MITIGATED RISK L'] || '',
             mitigatedRiskRR: mitRiskRR,

@@ -307,9 +307,8 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
 
   const getSuggestedSIL = (rrfVal) => {
     const r = parseFloat(rrfVal);
-    if (!r || r <= 1) return '';
-    if (r < 10) return '<1';
-    if (r >= 10 && r < 100) return '1';
+    if (!r || r <= 10) return '';
+    if (r > 10 && r < 100) return '1';
     if (r >= 100 && r < 1000) return '2';
     if (r >= 1000 && r < 10000) return '3';
     return '4';
@@ -882,7 +881,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
         const mef = freq * poi * time * occ * siblingProduct;
         const rtf = parseFloat(sc.lopaData?.tolerance);
         if (mef > 0 && rtf > 0) {
-          if (mef / rtf > 1) actionRequired++;
+          if (mef / rtf > 10) actionRequired++;
           else tolerableCount++;
         }
       }
@@ -1291,11 +1290,11 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
             <strong style={{ color: '#1d4ed8' }}>{lopaMetrics.totalIpls}</strong>
           </div>
           <div className="lopa-kpi-pill">
-            <span>⚠️ Risk Gap (RRF &gt; 1):</span>
+            <span>⚠️ Risk Gap (RRF &gt; 10):</span>
             <strong style={{ color: lopaMetrics.actionRequired > 0 ? '#dc2626' : '#16a34a' }}>{lopaMetrics.actionRequired}</strong>
           </div>
           <div className="lopa-kpi-pill">
-            <span>✅ Tolerable (RRF &le; 1):</span>
+            <span>✅ Tolerable (RRF &le; 10):</span>
             <strong style={{ color: '#16a34a' }}>{lopaMetrics.tolerableCount}</strong>
           </div>
           <div style={{ marginLeft: 'auto', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
@@ -1902,8 +1901,8 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
                           <td
                             rowSpan={sc.consSpanCount}
                             style={{
-                              background: rrf1 && parseFloat(rrf1) > 1 ? 'rgba(239, 68, 68, 0.12)' : 'rgba(34, 197, 94, 0.12)',
-                              color: rrf1 && parseFloat(rrf1) > 1 ? '#b91c1c' : '#15803d',
+                              background: rrf1 && parseFloat(rrf1) > 10 ? 'rgba(239, 68, 68, 0.12)' : 'rgba(34, 197, 94, 0.12)',
+                              color: rrf1 && parseFloat(rrf1) > 10 ? '#b91c1c' : '#15803d',
                               fontWeight: 'bold',
                               textAlign: 'center',
                               verticalAlign: 'middle'
@@ -1911,8 +1910,8 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
                           >
                             <div>{rrf1}</div>
                             {rrf1 && (
-                              <span className={`lopa-status-pill ${parseFloat(rrf1) > 1 ? 'gap' : 'safe'}`}>
-                                {parseFloat(rrf1) > 1 ? `⚠️ SIL ${getSuggestedSIL(rrf1)}` : '✅ Tolerable'}
+                              <span className={`lopa-status-pill ${parseFloat(rrf1) > 10 ? 'gap' : 'safe'}`}>
+                                {parseFloat(rrf1) > 10 ? `⚠️ SIL ${getSuggestedSIL(rrf1)}` : '✅ Tolerable'}
                               </span>
                             )}
                           </td>
@@ -2071,8 +2070,8 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
                           <td
                             rowSpan={sc.consSpanCount}
                             style={{
-                              background: rrf2 && parseFloat(rrf2) > 1 ? 'rgba(239, 68, 68, 0.12)' : 'rgba(34, 197, 94, 0.12)',
-                              color: rrf2 && parseFloat(rrf2) > 1 ? '#b91c1c' : '#15803d',
+                              background: rrf2 && parseFloat(rrf2) > 10 ? 'rgba(239, 68, 68, 0.12)' : 'rgba(34, 197, 94, 0.12)',
+                              color: rrf2 && parseFloat(rrf2) > 10 ? '#b91c1c' : '#15803d',
                               fontWeight: 'bold',
                               textAlign: 'center',
                               verticalAlign: 'middle'
@@ -2080,8 +2079,8 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
                           >
                             <div>{rrf2}</div>
                             {rrf2 && (
-                              <span className={`lopa-status-pill ${parseFloat(rrf2) > 1 ? 'gap' : 'safe'}`}>
-                                {parseFloat(rrf2) > 1 ? '⚠️ Gap Open' : '✅ Closed'}
+                              <span className={`lopa-status-pill ${parseFloat(rrf2) > 10 ? 'gap' : 'safe'}`}>
+                                {parseFloat(rrf2) > 10 ? '⚠️ Gap Open' : '✅ Closed'}
                               </span>
                             )}
                           </td>
@@ -2093,17 +2092,17 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
                                 spellCheck="false"
                                 type="text"
                                 style={{ textAlign: 'center' }}
-                                placeholder={rrf2 && parseFloat(rrf2) <= 1 ? 'Satisfied' : (getSuggestedSIL(rrf2) ? `SIL ${getSuggestedSIL(rrf2)}` : 'SIL')}
-                                title={rrf2 && parseFloat(rrf2) <= 1 ? 'Residual Risk Tolerable (No further SIL required)' : `Residual Target: SIL ${getSuggestedSIL(rrf2)}`}
+                                placeholder={rrf2 && parseFloat(rrf2) <= 10 ? 'Satisfied' : (getSuggestedSIL(rrf2) ? `SIL ${getSuggestedSIL(rrf2)}` : 'SIL')}
+                                title={rrf2 && parseFloat(rrf2) <= 10 ? 'Residual Risk Tolerable / Gap Closed (RRF <= 10)' : `Residual Target: SIL ${getSuggestedSIL(rrf2)}`}
                                 value={sc.lopaData?.recommendationRequiredSil || ''}
                                 onChange={(e) => handleLopaChange(sc._id, 'recommendationRequiredSil', e.target.value)}
                                 onBlur={() => handleBlur(sc._id)}
                               />
-                              {!sc.lopaData?.recommendationRequiredSil && (rrf2 && parseFloat(rrf2) <= 1 ? '0' : getSuggestedSIL(rrf2)) && canEdit && (
+                              {!sc.lopaData?.recommendationRequiredSil && (rrf2 && parseFloat(rrf2) <= 10 ? '0' : getSuggestedSIL(rrf2)) && canEdit && (
                                 <button
                                   type="button"
                                   title="Auto-apply CCPS calculated residual SIL"
-                                  onClick={() => handleLopaChange(sc._id, 'recommendationRequiredSil', rrf2 && parseFloat(rrf2) <= 1 ? '0' : getSuggestedSIL(rrf2), true)}
+                                  onClick={() => handleLopaChange(sc._id, 'recommendationRequiredSil', rrf2 && parseFloat(rrf2) <= 10 ? '0' : getSuggestedSIL(rrf2), true)}
                                   style={{
                                     position: 'absolute',
                                     right: '2px',

@@ -139,9 +139,8 @@ const IPL_REFERENCE_TABLE = [
 ];
 
 const SIL_REQUIREMENTS_TABLE = [
-  { rrf: '< 1 (or <= 1)', sil: 'Not Required (Tolerable)', pfdTarget: 'N/A — Risk <= RTF', action: 'Document existing IPLs; no additional SIF needed.', color: '#15803d', bg: '#dcfce7' },
-  { rrf: '1 to < 10', sil: '< 1 (Admin / Non-SIS / BPCS)', pfdTarget: '0.1 – 1.0', action: 'Add 1 simple IPL (e.g., independent alarm, SOP, or mechanical check).', color: '#0369a1', bg: '#e0f2fe' },
-  { rrf: '10 to < 100', sil: 'SIL 1', pfdTarget: '0.01 – 0.1', action: 'Implement SIL 1 SIF or two independent 0.1 IPLs / PSV (0.01).', color: '#b45309', bg: '#fef3c7' },
+  { rrf: '<= 10', sil: 'Not Required (Tolerable / Closed)', pfdTarget: 'Gap Closed', action: 'Risk gap is closed (RRF <= 10); no additional SIF needed.', color: '#15803d', bg: '#dcfce7' },
+  { rrf: '> 10 to < 100', sil: 'SIL 1', pfdTarget: '0.01 – 0.1', action: 'Implement SIL 1 SIF or two independent 0.1 IPLs / PSV (0.01).', color: '#b45309', bg: '#fef3c7' },
   { rrf: '100 to < 1,000', sil: 'SIL 2', pfdTarget: '0.001 – 0.01', action: 'Implement SIL 2 SIF (1oo2 / redundant hardware) or re-design.', color: '#c2410c', bg: '#ffedd5' },
   { rrf: '1,000 to < 10,000', sil: 'SIL 3', pfdTarget: '0.0001 – 0.001', action: 'Implement SIL 3 SIF + consider Inherently Safer Design (ISD).', color: '#b91c1c', bg: '#fee2e2' },
   { rrf: '>= 10,000', sil: 'SIL 4 (Process Re-design)', pfdTarget: '< 0.0001', action: 'SIL 4 is discouraged in process plants; redesign process/equipment.', color: '#7f1d1d', bg: '#fecaca' }
@@ -220,8 +219,7 @@ export default function LopaHelpModal({ isOpen, onClose, initialTab = 'workflow'
   const rrf = (mef > 0 && rtfNum > 0) ? (mef / rtfNum) : 0;
 
   const getCalcSilBadge = (r) => {
-    if (!r || r <= 1) return { label: 'Tolerable (No SIL Required)', bg: '#dcfce7', color: '#15803d' };
-    if (r < 10) return { label: 'SIL <1 (Admin / Non-SIS IPL)', bg: '#e0f2fe', color: '#0369a1' };
+    if (!r || r <= 10) return { label: 'Tolerable / Closed (RRF <= 10)', bg: '#dcfce7', color: '#15803d' };
     if (r < 100) return { label: 'Target: SIL 1', bg: '#fef3c7', color: '#b45309' };
     if (r < 1000) return { label: 'Target: SIL 2', bg: '#ffedd5', color: '#c2410c' };
     if (r < 10000) return { label: 'Target: SIL 3', bg: '#fee2e2', color: '#b91c1c' };
@@ -297,7 +295,7 @@ export default function LopaHelpModal({ isOpen, onClose, initialTab = 'workflow'
                   What is LOPA (Layer of Protection Analysis)?
                 </h3>
                 <p style={{ margin: 0, fontSize: '0.84rem', color: '#0f172a', lineHeight: 1.6 }}>
-                  LOPA is a <strong>semi-quantitative risk assessment method</strong> (CCPS / IEC 61511) used after qualitative HAZOP/PHA to verify whether existing independent safeguards (<strong>IPLs</strong>) reduce the frequency of a high-consequence scenario below the organization&apos;s <strong>Risk Tolerance Frequency (RTF)</strong>. If a risk gap remains (<strong>RRF &gt; 1</strong>), LOPA determines the required <strong>Target SIL</strong> or additional protection layers.
+                  LOPA is a <strong>semi-quantitative risk assessment method</strong> (CCPS / IEC 61511) used after qualitative HAZOP/PHA to verify whether existing independent safeguards (<strong>IPLs</strong>) reduce the frequency of a high-consequence scenario below the organization&apos;s <strong>Risk Tolerance Frequency (RTF)</strong>. If a risk gap remains (<strong>RRF &gt; 10</strong>), LOPA determines the required <strong>Target SIL</strong> or additional protection layers (<strong>RRF &le; 10</strong> closes the gap).
                 </p>
               </div>
 
@@ -324,7 +322,7 @@ export default function LopaHelpModal({ isOpen, onClose, initialTab = 'workflow'
                     <strong>Apply Risk Tolerance Frequency (RTF):</strong> Click <strong>🎯</strong> inside the Tolerance cell or configure your plant matrix via <strong>🎯 MATRIX</strong> to auto-fill RTF by Severity.
                   </li>
                   <li>
-                    <strong>Evaluate RRF &amp; Target SIL:</strong> The sheet auto-calculates <code>MEF</code> and <code>RRF = MEF / RTF</code>. If <code>RRF &gt; 1</code> (highlighted red), click <strong>⚡</strong> to apply the suggested Target SIL.
+                    <strong>Evaluate RRF &amp; Target SIL:</strong> The sheet auto-calculates <code>MEF</code> and <code>RRF = MEF / RTF</code>. If <code>RRF &gt; 10</code> (highlighted red), click <strong>⚡</strong> to apply the suggested Target SIL; if <code>RRF &le; 10</code>, the gap is marked <strong>Closed / Tolerable</strong>.
                   </li>
                   <li>
                     <strong>Close Gap with Recommendations &amp; Remarks:</strong> Add proposed SIFs / Recommendations (numbered <code>LR1, LR2...</code>, synced automatically with the <strong>LOPA</strong> tab in Recommendations Registry) and document assumptions in <strong>Remarks</strong>.
@@ -579,9 +577,9 @@ export default function LopaHelpModal({ isOpen, onClose, initialTab = 'workflow'
                     {formatCalcFreq(mef)} / yr
                   </div>
                 </div>
-                <div style={{ background: rrf > 1 ? '#fef2f2' : '#f0fdf4', border: `1px solid ${rrf > 1 ? '#fca5a5' : '#86efac'}`, borderRadius: '10px', padding: '14px' }}>
-                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: rrf > 1 ? '#b91c1c' : '#15803d', textTransform: 'uppercase' }}>Risk Reduction Factor (RRF)</div>
-                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: rrf > 1 ? '#b91c1c' : '#15803d', fontFamily: 'monospace', marginTop: '4px' }}>
+                <div style={{ background: rrf > 10 ? '#fef2f2' : '#f0fdf4', border: `1px solid ${rrf > 10 ? '#fca5a5' : '#86efac'}`, borderRadius: '10px', padding: '14px' }}>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: rrf > 10 ? '#b91c1c' : '#15803d', textTransform: 'uppercase' }}>Risk Reduction Factor (RRF)</div>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 800, color: rrf > 10 ? '#b91c1c' : '#15803d', fontFamily: 'monospace', marginTop: '4px' }}>
                     {rrf ? (rrf >= 100 ? rrf.toFixed(0) : rrf.toFixed(2)) : '—'}
                   </div>
                 </div>

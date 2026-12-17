@@ -9,7 +9,8 @@ const { requireStudyEditor } = require('../middleware/roleAuth');
 const {
   buildPhaBowtiePayload,
   syncBowTiesFromPHA,
-  buildMergedBowtiePayload
+  buildMergedBowtiePayload,
+  ensureMergedBowtieBranchDefaults
 } = require('../services/bowtieSyncService');
 
 // Helper to chunk barriers for Cytoscape mapping
@@ -20,7 +21,7 @@ function formatGraphData(bowtie) {
   const causeBarriers = barriers.filter(b => b.barrier_type === 'cause');
   const consBarriers = barriers.filter(b => b.barrier_type === 'consequence');
 
-  function chunkBarriers(barrierArray, defaultGroupName, explicitFallbackName = '', groupPrefix = 'T', barrierPrefix = 'PB') {
+  function chunkBarriers(barrierArray, defaultGroupName, explicitFallbackNames = [], groupPrefix = 'T', barrierPrefix = 'PB') {
     const groups = [];
     
     // Group by custom threat_or_consequence_name if present, otherwise group every 5
@@ -86,14 +87,31 @@ function formatGraphData(bowtie) {
       currentGroup.barriers.push(mapBarrierItem(b, groupIdx, barIdx));
     });
 
-    // If no barriers, provide an empty threat/consequence placeholder (preserving PHA Cause / Ultimate Consequence name when present)
+    // Preserve any unbarriered Threat / Ultimate Consequence branches (e.g. from PHA / Merged BowTies)
+    const fallbackList = Array.isArray(explicitFallbackNames)
+      ? explicitFallbackNames
+      : (explicitFallbackNames ? [explicitFallbackNames] : []);
+    const seenLower = new Set(groups.map(g => String(g.name || '').trim().toLowerCase()));
+
+    fallbackList.forEach((rawName) => {
+      const cleanName = String(rawName || '').trim();
+      if (!cleanName) return;
+      const lowerKey = cleanName.toLowerCase();
+      if (seenLower.has(lowerKey)) return;
+      seenLower.add(lowerKey);
+      const groupIdx = groups.length + 1;
+      groups.push({
+        uniqueNo: `${groupPrefix}${groupIdx}`,
+        name: cleanName,
+        barriers: []
+      });
+    });
+
+    // If no barriers and no explicit branch names, provide a single placeholder
     if (groups.length === 0) {
-      const fallbackName = (explicitFallbackName && explicitFallbackName.trim())
-        ? explicitFallbackName.trim()
-        : `${defaultGroupName} 1`;
       groups.push({
         uniqueNo: `${groupPrefix}1`,
-        name: fallbackName,
+        name: `${defaultGroupName} 1`,
         barriers: []
       });
     }
@@ -101,11 +119,20 @@ function formatGraphData(bowtie) {
     return groups;
   }
 
+  const threatDefaults = [
+    ...(Array.isArray(bowtie.defaultThreatNames) ? bowtie.defaultThreatNames : []),
+    bowtie.defaultThreatName
+  ].filter(Boolean);
+  const consDefaults = [
+    ...(Array.isArray(bowtie.defaultConsequenceNames) ? bowtie.defaultConsequenceNames : []),
+    bowtie.defaultConsequenceName
+  ].filter(Boolean);
+
   return {
     title: eventName,
     section: bowtie.section || '',
-    causes: chunkBarriers(causeBarriers, "Threat", bowtie.defaultThreatName, 'T', 'PB'),
-    consequences: chunkBarriers(consBarriers, "Consequence", bowtie.defaultConsequenceName, 'C', 'MB')
+    causes: chunkBarriers(causeBarriers, "Threat", threatDefaults, 'T', 'PB'),
+    consequences: chunkBarriers(consBarriers, "Consequence", consDefaults, 'C', 'MB')
   };
 }
 
@@ -124,6 +151,8 @@ router.get('/study/:studyId', checkStudyAccess, async (req, res) => {
       .populate('scenarioId')
       .sort({ createdAt: -1 });
 
+    await ensureMergedBowtieBranchDefaults(bowties);
+
     res.json(bowties);
   } catch (err) {
     console.error('Error fetching bowties:', err);
@@ -140,6 +169,7 @@ router.post('/study/:studyId/sync-from-pha', checkStudyAccess, async (req, res) 
       .populate('deviationId', 'deviationAuto parameter')
       .populate('scenarioId')
       .sort({ createdAt: -1 });
+    await ensureMergedBowtieBranchDefaults(bowties);
     res.json(bowties);
   } catch (err) {
     console.error('Error syncing bowties from PHA:', err);
@@ -262,7 +292,9 @@ router.post('/study/:studyId', checkStudyAccess, async (req, res) => {
 
     let newBarriers = [...barriers];
     let defaultThreatName = '';
+    let defaultThreatNames = [];
     let defaultConsequenceName = '';
+    let defaultConsequenceNames = [];
     let unclassifiedSafeguardCount = 0;
     let resolvedNodeId = nodeId || null;
     let resolvedDevId = deviationId || null;
@@ -291,7 +323,9 @@ router.post('/study/:studyId', checkStudyAccess, async (req, res) => {
         if (seeded) {
           newBarriers = seeded.barriers;
           defaultThreatName = seeded.defaultThreatName;
+          defaultThreatNames = seeded.defaultThreatNames || [];
           defaultConsequenceName = seeded.defaultConsequenceName;
+          defaultConsequenceNames = seeded.defaultConsequenceNames || [];
           unclassifiedSafeguardCount = seeded.unclassifiedSafeguardCount;
           resolvedNodeId = resolvedNodeId || seeded.nodeId;
           resolvedDevId = resolvedDevId || seeded.deviationId;
@@ -309,7 +343,9 @@ router.post('/study/:studyId', checkStudyAccess, async (req, res) => {
       hazardDescription: hazardDescription || '',
       riskRating: Number(riskRating) || 0,
       defaultThreatName,
+      defaultThreatNames,
       defaultConsequenceName,
+      defaultConsequenceNames,
       unclassifiedSafeguardCount,
       barriers: newBarriers
     });
@@ -342,6 +378,8 @@ router.get('/detail/:id', async (req, res) => {
     if (!bowtie) {
       return res.status(404).json({ message: 'BowTie analysis not found' });
     }
+
+    await ensureMergedBowtieBranchDefaults(bowtie);
 
     const graphData = formatGraphData(bowtie);
     res.json({ bowtie, graphData });

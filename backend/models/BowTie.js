@@ -79,10 +79,16 @@ const bowTieSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  defaultThreatNames: [{
+    type: String
+  }],
   defaultConsequenceName: {
     type: String,
     default: ''
   },
+  defaultConsequenceNames: [{
+    type: String
+  }],
   unclassifiedSafeguardCount: {
     type: Number,
     default: 0

@@ -243,33 +243,87 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
 
       const design = graphData;
       const RIGHT_X = 120;
-      const GAP_Y = 190;
       const START_Y = 140;
-      const EF_Y_DELTA = 90;
+      const EF_Y_DELTA = 105;
+      const ROW_GAP_Y = 46;
+
+      const estimateNodeHeight = (text, charsPerLine = 20, minH = 74, lineH = 17, padY = 24) => {
+        const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+        if (words.length === 0) return minH;
+        let lines = 1;
+        let lineLen = 0;
+        words.forEach((w) => {
+          const add = lineLen === 0 ? w.length : w.length + 1;
+          if (lineLen + add <= charsPerLine) {
+            lineLen += add;
+          } else {
+            lines += 1;
+            lineLen = w.length;
+          }
+        });
+        return Math.max(minH, padY + lines * lineH);
+      };
+
+      const causesArr = design.causes || [];
+      const consArr = design.consequences || [];
 
       let maxCauseBarr = 0;
-      (design.causes || []).forEach(c => {
+      causesArr.forEach(c => {
         if (c.barriers && c.barriers.length > maxCauseBarr) maxCauseBarr = c.barriers.length;
       });
 
       let maxConsBarr = 0;
-      (design.consequences || []).forEach(c => {
+      consArr.forEach(c => {
         if (c.barriers && c.barriers.length > maxConsBarr) maxConsBarr = c.barriers.length;
       });
 
-      const causeWidth = 260 + (maxCauseBarr * 175);
-      const consWidth = 260 + (maxConsBarr * 175);
+      const causeWidth = 280 + (maxCauseBarr * 235);
+      const consWidth = 280 + (maxConsBarr * 235);
 
       const CENTER_X = RIGHT_X + causeWidth;
       const LEFT_X = CENTER_X + consWidth;
 
+      const computeBranchMetrics = (arr, prefix) => {
+        return arr.map((branch, i) => {
+          const branchNo = branch.uniqueNo || `${prefix}${i + 1}`;
+          const endLabel = `[${branchNo}] ${branch.name}`;
+          const endHeight = estimateNodeHeight(endLabel, 21, 76, 17, 26);
+          let maxNodeH = endHeight;
+          let hasEf = false;
+          const barrierHeights = (branch.barriers || []).map((b, j) => {
+            const bNo = b.uniqueNo || `${prefix === 'T' ? 'PB' : 'MB'}${i + 1}.${j + 1}`;
+            const bLabel = `[${bNo}] ${b.description}`;
+            const bh = estimateNodeHeight(bLabel, 19, 74, 16, 24);
+            if (bh > maxNodeH) maxNodeH = bh;
+            if (b.escalation_factor && b.escalation_factor.trim() !== '') hasEf = true;
+            return bh;
+          });
+          const rowSpanH = maxNodeH + (hasEf ? EF_Y_DELTA + 40 : 0) + ROW_GAP_Y;
+          return { endLabel, endHeight, barrierHeights, rowSpanH };
+        });
+      };
+
+      const consMetrics = computeBranchMetrics(consArr, 'C');
+      const causeMetrics = computeBranchMetrics(causesArr, 'T');
+
+      const totalConsH = consMetrics.reduce((s, m) => s + m.rowSpanH, 0) || 190;
+      const totalCauseH = causeMetrics.reduce((s, m) => s + m.rowSpanH, 0) || 190;
+      const totalContentH = Math.max(totalConsH, totalCauseH, 200);
+      const centerY = START_Y + totalContentH / 2;
+
+      const computeYPositions = (metrics, totalH) => {
+        let curY = centerY - totalH / 2;
+        return metrics.map((m) => {
+          const y = curY + m.rowSpanH / 2;
+          curY += m.rowSpanH;
+          return y;
+        });
+      };
+
+      const consYPositions = computeYPositions(consMetrics, totalConsH);
+      const causeYPositions = computeYPositions(causeMetrics, totalCauseH);
+
       const elements = [];
-      const causesArr = design.causes || [];
-      const consArr = design.consequences || [];
-      const maxNodes = Math.max(causesArr.length, consArr.length, 1);
-      const centerY = START_Y + ((maxNodes - 1) * GAP_Y) / 2;
-      const consStartY = centerY - ((Math.max(consArr.length, 1) - 1) * GAP_Y) / 2;
-      const causeStartY = centerY - ((Math.max(causesArr.length, 1) - 1) * GAP_Y) / 2;
 
       // 1. Central Event Node
       elements.push({
@@ -284,18 +338,26 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
 
       // 2. Consequences (Right side)
       consArr.forEach((c, i) => {
-        const y = consStartY + i * GAP_Y;
+        const y = consYPositions[i];
         const cid = `cons-${i}`;
         const consNo = c.uniqueNo || `C${i + 1}`;
+        const m = consMetrics[i];
         elements.push({
-          data: { id: cid, uniqueNo: consNo, label: `[${consNo}] ${c.name}`, type: "consequence", raw: c },
+          data: {
+            id: cid,
+            uniqueNo: consNo,
+            label: m.endLabel,
+            nodeHeight: m.endHeight,
+            type: "consequence",
+            raw: c
+          },
           position: { x: LEFT_X, y: y }
         });
 
         let prevId = "center";
         const numBarr = (c.barriers || []).length;
-        const startX = CENTER_X + 130;
-        const endX = LEFT_X - 130;
+        const startX = CENTER_X + 140;
+        const endX = LEFT_X - 140;
 
         (c.barriers || []).forEach((b, j) => {
           const bid = `cons-${i}-bar-${j}`;
@@ -307,6 +369,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               id: bid,
               uniqueNo: mbNo,
               label: `[${mbNo}] ${b.description}`,
+              nodeHeight: m.barrierHeights[j] || 74,
               type: "barrier",
               severity: b.severity,
               raw: b
@@ -321,15 +384,17 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
 
           if (b.escalation_factor && b.escalation_factor.trim() !== '') {
             const efid = `ef-${bid}`;
+            const efLabel = `[EF-${mbNo}] ${b.escalation_factor}`;
             elements.push({
               data: {
                 id: efid,
                 uniqueNo: `EF-${mbNo}`,
-                label: `[EF-${mbNo}] ${b.escalation_factor}`,
+                label: efLabel,
+                nodeHeight: estimateNodeHeight(efLabel, 18, 60, 15, 20),
                 type: "escalation",
                 raw: { ...b, label: b.escalation_factor }
               },
-              position: { x: bx, y: y + EF_Y_DELTA }
+              position: { x: bx, y: y + (m.barrierHeights[j] || 74) / 2 + EF_Y_DELTA / 2 + 12 }
             });
             elements.push({
               data: { id: `e-${bid}-${efid}`, source: bid, target: efid, type: "efEdge" }
@@ -344,19 +409,27 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
 
       // 3. Causes (Left side)
       causesArr.forEach((c, i) => {
-        const y = causeStartY + i * GAP_Y;
+        const y = causeYPositions[i];
         const cid = `cause-${i}`;
         const threatNo = c.uniqueNo || `T${i + 1}`;
+        const m = causeMetrics[i];
 
         elements.push({
-          data: { id: cid, uniqueNo: threatNo, label: `[${threatNo}] ${c.name}`, type: "cause", raw: c },
+          data: {
+            id: cid,
+            uniqueNo: threatNo,
+            label: m.endLabel,
+            nodeHeight: m.endHeight,
+            type: "cause",
+            raw: c
+          },
           position: { x: RIGHT_X, y: y }
         });
 
         let prevId = cid;
         const numBarr = (c.barriers || []).length;
-        const startX = RIGHT_X + 130;
-        const endX = CENTER_X - 130;
+        const startX = RIGHT_X + 140;
+        const endX = CENTER_X - 140;
 
         (c.barriers || []).forEach((b, j) => {
           const bid = `cause-${i}-bar-${j}`;
@@ -368,6 +441,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               id: bid,
               uniqueNo: pbNo,
               label: `[${pbNo}] ${b.description}`,
+              nodeHeight: m.barrierHeights[j] || 74,
               type: "barrier",
               severity: b.severity,
               raw: b
@@ -382,15 +456,17 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
 
           if (b.escalation_factor && b.escalation_factor.trim() !== '') {
             const efid = `ef-${bid}`;
+            const efLabel = `[EF-${pbNo}] ${b.escalation_factor}`;
             elements.push({
               data: {
                 id: efid,
                 uniqueNo: `EF-${pbNo}`,
-                label: `[EF-${pbNo}] ${b.escalation_factor}`,
+                label: efLabel,
+                nodeHeight: estimateNodeHeight(efLabel, 18, 60, 15, 20),
                 type: "escalation",
                 raw: { ...b, label: b.escalation_factor }
               },
-              position: { x: bx, y: y + EF_Y_DELTA }
+              position: { x: bx, y: y + (m.barrierHeights[j] || 74) / 2 + EF_Y_DELTA / 2 + 12 }
             });
             elements.push({
               data: { id: `e-${bid}-${efid}`, source: bid, target: efid, type: "efEdge" }
@@ -458,11 +534,11 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               color: '#ffffff',
               'border-width': 2,
               'border-color': '#bfdbfe',
-              width: 185,
-              height: 70,
-              'font-size': 14,
+              width: 205,
+              height: 'data(nodeHeight)',
+              'font-size': 13.5,
               'text-wrap': 'wrap',
-              'text-max-width': 155
+              'text-max-width': 175
             }
           },
           {
@@ -476,11 +552,11 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               color: '#ffffff',
               'border-width': 2,
               'border-color': '#ddd6fe',
-              width: 185,
-              height: 70,
-              'font-size': 14,
+              width: 205,
+              height: 'data(nodeHeight)',
+              'font-size': 13.5,
               'text-wrap': 'wrap',
-              'text-max-width': 155
+              'text-max-width': 175
             }
           },
           {
@@ -490,11 +566,11 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               shape: 'round-rectangle',
               'background-color': '#ffffff',
               color: '#0f172a',
-              width: 155,
-              height: 70,
-              'font-size': 13,
+              width: 170,
+              height: 'data(nodeHeight)',
+              'font-size': 12.5,
               'text-wrap': 'wrap',
-              'text-max-width': 135,
+              'text-max-width': 148,
               'border-width': 3,
               'border-color': '#94a3b8'
             }
@@ -524,11 +600,11 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               'background-gradient-stop-colors': '#f59e0b #b45309',
               'background-gradient-direction': 'to-bottom-right',
               color: '#ffffff',
-              width: 150,
-              height: 60,
-              'font-size': 12,
+              width: 160,
+              height: 'data(nodeHeight)',
+              'font-size': 11.5,
               'text-wrap': 'wrap',
-              'text-max-width': 130,
+              'text-max-width': 140,
               'border-width': 2,
               'border-color': '#fde68a'
             }
@@ -685,7 +761,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
   };
 
   // Open Barrier Form Modal (Add or Edit)
-  const openBarrierModal = (type = 'cause', barrierToEdit = null) => {
+  const openBarrierModal = (type = 'cause', barrierToEdit = null, prefillBranchName = '') => {
     if (barrierToEdit) {
       setEditingBarrierId(barrierToEdit._id);
       setBarrierForm({
@@ -713,7 +789,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
       setBarrierForm({
         event_name: selectedBowtie.eventName,
         barrier_type: type,
-        threat_or_consequence_name: '',
+        threat_or_consequence_name: prefillBranchName || '',
         pb: [''],
         pb_tag_no: [''],
         barrier_owner: [''],
@@ -1315,8 +1391,9 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                   </thead>
                   <tbody>
                     {filteredBowties.map((bt, index) => {
-                      const causesCount = (bt.barriers || []).filter(b => b.barrier_type === 'cause').length;
-                      const consCount = (bt.barriers || []).filter(b => b.barrier_type === 'consequence').length;
+                      const btMaps = buildBowTieNumberMaps(bt.barriers || [], bt);
+                      const causesCount = btMaps.threatBranches.length;
+                      const consCount = btMaps.consBranches.length;
                       const totalBarriers = (bt.barriers || []).length;
 
                       return (
@@ -1675,6 +1752,55 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               )}
             </div>
 
+            {(() => {
+              const branchMaps = buildBowTieNumberMaps(selectedBowtie.barriers || [], selectedBowtie);
+              const unbarrieredThreats = (branchMaps.threatBranches || []).filter(br => !br.items || br.items.length === 0);
+              if (unbarrieredThreats.length === 0) return null;
+              return (
+                <div style={{
+                  marginBottom: '12px',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  background: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  fontSize: '12.5px',
+                  color: '#1e3a8a',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: '8px'
+                }}>
+                  <strong>Threats without Preventive Barriers:</strong>
+                  {unbarrieredThreats.map(br => (
+                    <span
+                      key={br.branchNo}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '3px 8px',
+                        borderRadius: '6px',
+                        background: '#ffffff',
+                        border: '1px solid #93c5fd'
+                      }}
+                    >
+                      <span><strong>[{br.branchNo}]</strong> {br.name}</span>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="btn-icon-action"
+                          style={{ padding: '1px 6px', fontSize: '11px' }}
+                          onClick={() => openBarrierModal('cause', null, br.name)}
+                        >
+                          + Add PB
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              );
+            })()}
+
             <div className="bowtie-table-card" style={{ margin: 0 }}>
               <table className="bowtie-table">
                 <thead>
@@ -1700,7 +1826,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                     </tr>
                   ) : (
                     (() => {
-                      const numMap = buildBowTieNumberMaps(selectedBowtie.barriers || []).byBarrierId;
+                      const numMap = buildBowTieNumberMaps(selectedBowtie.barriers || [], selectedBowtie).byBarrierId;
                       return (selectedBowtie.barriers || []).filter(b => b.barrier_type === 'cause').map((b, idx) => {
                         const nums = numMap.get(String(b._id));
                         return (
@@ -1766,6 +1892,55 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
               )}
             </div>
 
+            {(() => {
+              const branchMaps = buildBowTieNumberMaps(selectedBowtie.barriers || [], selectedBowtie);
+              const unbarrieredCons = (branchMaps.consBranches || []).filter(br => !br.items || br.items.length === 0);
+              if (unbarrieredCons.length === 0) return null;
+              return (
+                <div style={{
+                  marginBottom: '12px',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  background: '#f5f3ff',
+                  border: '1px solid #ddd6fe',
+                  fontSize: '12.5px',
+                  color: '#5b21b6',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: '8px'
+                }}>
+                  <strong>Ultimate Consequences without Mitigative Barriers:</strong>
+                  {unbarrieredCons.map(br => (
+                    <span
+                      key={br.branchNo}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '3px 8px',
+                        borderRadius: '6px',
+                        background: '#ffffff',
+                        border: '1px solid #c4b5fd'
+                      }}
+                    >
+                      <span><strong>[{br.branchNo}]</strong> {br.name}</span>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="btn-icon-action"
+                          style={{ padding: '1px 6px', fontSize: '11px' }}
+                          onClick={() => openBarrierModal('consequence', null, br.name)}
+                        >
+                          + Add MB
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              );
+            })()}
+
             <div className="bowtie-table-card" style={{ margin: 0 }}>
               <table className="bowtie-table">
                 <thead>
@@ -1791,7 +1966,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                     </tr>
                   ) : (
                     (() => {
-                      const numMap = buildBowTieNumberMaps(selectedBowtie.barriers || []).byBarrierId;
+                      const numMap = buildBowTieNumberMaps(selectedBowtie.barriers || [], selectedBowtie).byBarrierId;
                       return (selectedBowtie.barriers || []).filter(b => b.barrier_type === 'consequence').map((b, idx) => {
                         const nums = numMap.get(String(b._id));
                         return (
@@ -1918,7 +2093,7 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                     </tr>
                   ) : (
                     (() => {
-                      const numMap = buildBowTieNumberMaps(selectedBowtie.barriers || []).byBarrierId;
+                      const numMap = buildBowTieNumberMaps(selectedBowtie.barriers || [], selectedBowtie).byBarrierId;
                       return healthCheckList.map((hc, idx) => {
                       const nums = numMap.get(String(hc.barrierId));
                       const updateHcField = (field, val) => {
@@ -2522,11 +2697,21 @@ const BowTieAnalysis = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit
                     </label>
                     <input 
                       type="text" 
+                      list="bowtie-branch-suggestions"
                       className="form-input-styled" 
                       placeholder={barrierForm.barrier_type === 'cause' ? "e.g. Pump Failure, Corrosion" : "e.g. Environmental Release, Toxic Cloud"}
                       value={barrierForm.threat_or_consequence_name}
                       onChange={(e) => setBarrierForm(prev => ({ ...prev, threat_or_consequence_name: e.target.value }))}
                     />
+                    <datalist id="bowtie-branch-suggestions">
+                      {(() => {
+                        const maps = buildBowTieNumberMaps(selectedBowtie?.barriers || [], selectedBowtie || {});
+                        const branches = barrierForm.barrier_type === 'cause' ? maps.threatBranches : maps.consBranches;
+                        return branches.map(br => (
+                          <option key={br.branchNo} value={br.name} />
+                        ));
+                      })()}
+                    </datalist>
                   </div>
                 </div>
 

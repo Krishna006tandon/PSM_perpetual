@@ -59,7 +59,8 @@ export async function exportBowTieExcel(targetBowtie, study = {}) {
   const barriers = targetBowtie.barriers || [];
   const causeBarriers = barriers.filter(b => b.barrier_type === 'cause');
   const consBarriers = barriers.filter(b => b.barrier_type === 'consequence');
-  const numberMap = buildBowTieNumberMaps(barriers).byBarrierId;
+  const numberMaps = buildBowTieNumberMaps(barriers, targetBowtie);
+  const numberMap = numberMaps.byBarrierId;
 
   // =========================================================================
   // 1. BOW TIE (Graphical Bow-Tie Diagram embedded as crisp PNG)
@@ -178,11 +179,22 @@ export async function exportBowTieExcel(targetBowtie, study = {}) {
   rmHdrRow.height = 28;
 
   const rmDataStartRow = rmHdrRow.number + 1;
-  const maxRows = Math.max(causeBarriers.length, consBarriers.length, 1);
+  const unbarrieredThreats = (numberMaps.threatBranches || [])
+    .filter(br => !br.items || br.items.length === 0)
+    .map(br => ({ isUnbarriered: true, branchNo: br.branchNo, name: br.name }));
+  const unbarrieredCons = (numberMaps.consBranches || [])
+    .filter(br => !br.items || br.items.length === 0)
+    .map(br => ({ isUnbarriered: true, branchNo: br.branchNo, name: br.name }));
+
+  const causeDisplayItems = [...causeBarriers, ...unbarrieredThreats];
+  const consDisplayItems = [...consBarriers, ...unbarrieredCons];
+  const maxRows = Math.max(causeDisplayItems.length, consDisplayItems.length, 1);
 
   for (let i = 0; i < maxRows; i++) {
-    const cb = causeBarriers[i] || null;
-    const mb = consBarriers[i] || null;
+    const cbItem = causeDisplayItems[i] || null;
+    const mbItem = consDisplayItems[i] || null;
+    const cb = cbItem && !cbItem.isUnbarriered ? cbItem : null;
+    const mb = mbItem && !mbItem.isUnbarriered ? mbItem : null;
     const cbNums = cb ? numberMap.get(String(cb._id)) : null;
     const mbNums = mb ? numberMap.get(String(mb._id)) : null;
     const recText = [cb?.recommendation, mb?.recommendation].filter(Boolean).join(' | ');
@@ -190,9 +202,16 @@ export async function exportBowTieExcel(targetBowtie, study = {}) {
     const recP = mb?.p_rec || cb?.p_rec || '';
     const recR = mb?.r_rec || cb?.r_rec || '';
 
+    const causeLabel = cb
+      ? `${cbNums?.branchNo ? `[${cbNums.branchNo}] ` : ''}${cb.threat_or_consequence_name || 'Threat'}`
+      : (cbItem?.isUnbarriered ? `[${cbItem.branchNo}] ${cbItem.name}` : '');
+    const consLabel = mb
+      ? `${mbNums?.branchNo ? `[${mbNums.branchNo}] ` : ''}${mb.threat_or_consequence_name || 'Final Effect'}`
+      : (mbItem?.isUnbarriered ? `[${mbItem.branchNo}] ${mbItem.name}` : '');
+
     const row = rmWs.addRow([
       i + 1,
-      cb ? `${cbNums?.branchNo ? `[${cbNums.branchNo}] ` : ''}${cb.threat_or_consequence_name || 'Threat'}` : '',
+      causeLabel,
       cb ? `${cbNums?.barrierNo ? `[${cbNums.barrierNo}] ` : ''}${(cb.pb || []).join('; ')}` : '',
       cb ? (cb.pb_tag_no || []).join(', ') : '',
       cb ? (cb.barrier_owner || []).join(', ') : '',
@@ -207,7 +226,7 @@ export async function exportBowTieExcel(targetBowtie, study = {}) {
       mb ? `${mbNums?.barrierNo ? `[${mbNums.barrierNo}] ` : ''}${(mb.pb || []).join('; ')}` : '',
       mb ? (mb.pb_tag_no || []).join(', ') : '',
       mb ? (mb.barrier_owner || []).join(', ') : '',
-      mb ? `${mbNums?.branchNo ? `[${mbNums.branchNo}] ` : ''}${mb.threat_or_consequence_name || 'Final Effect'}` : '',
+      consLabel,
       mb ? (mb.c || 0) : '',
       mb ? (mb.p || 0) : '',
       mb ? (mb.r || 0) : '',

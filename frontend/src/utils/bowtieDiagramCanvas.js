@@ -158,7 +158,7 @@ export function renderBowTieDiagramPng(targetBowtie) {
   const causeBarriers = barriers.filter(b => b.barrier_type === 'cause');
   const consBarriers = barriers.filter(b => b.barrier_type === 'consequence');
 
-  const groupBranches = (list, fallbackLabel, groupPrefix, barrierPrefix) => {
+  const groupBranches = (list, fallbackLabel, groupPrefix, barrierPrefix, explicitBranchNames = []) => {
     const map = new Map();
     const branches = [];
     list.forEach(b => {
@@ -183,14 +183,38 @@ export function renderBowTieDiagramPng(targetBowtie) {
         });
       });
     });
+
+    const seenLower = new Set(branches.map(br => String(br.name || '').trim().toLowerCase()));
+    (explicitBranchNames || []).forEach((rawName) => {
+      const cleanName = String(rawName || '').trim();
+      if (!cleanName) return;
+      const key = cleanName.toLowerCase();
+      if (seenLower.has(key)) return;
+      seenLower.add(key);
+      branches.push({
+        uniqueNo: `${groupPrefix}${branches.length + 1}`,
+        name: cleanName,
+        barriers: []
+      });
+    });
+
     if (branches.length === 0) {
       branches.push({ uniqueNo: `${groupPrefix}1`, name: fallbackLabel, barriers: [] });
     }
     return branches;
   };
 
-  const causeBranches = groupBranches(causeBarriers, 'Threat / Cause', 'T', 'PB');
-  const consBranches = groupBranches(consBarriers, 'Consequence / Final Effect', 'C', 'MB');
+  const threatDefaults = [
+    ...(Array.isArray(targetBowtie.defaultThreatNames) ? targetBowtie.defaultThreatNames : []),
+    targetBowtie.defaultThreatName
+  ].filter(Boolean);
+  const consDefaults = [
+    ...(Array.isArray(targetBowtie.defaultConsequenceNames) ? targetBowtie.defaultConsequenceNames : []),
+    targetBowtie.defaultConsequenceName
+  ].filter(Boolean);
+
+  const causeBranches = groupBranches(causeBarriers, 'Threat / Cause', 'T', 'PB', threatDefaults);
+  const consBranches = groupBranches(consBarriers, 'Consequence / Final Effect', 'C', 'MB', consDefaults);
 
   const maxPB = Math.max(1, ...causeBranches.map(b => b.barriers.length));
   const maxMB = Math.max(1, ...consBranches.map(b => b.barriers.length));

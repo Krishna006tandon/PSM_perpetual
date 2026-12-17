@@ -30,7 +30,7 @@ router.use((req, res, next) => (req.method === 'GET' ? next() : requireStudyEdit
 // GET all documents for a specific study
 router.get('/:studyId', async (req, res) => {
   try {
-    const docs = await StudyDocument.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1 });
+    const docs = await StudyDocument.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1 }).lean();
     res.json(docs);
   } catch (err) {
     res.status(500).json({ message: err.message });

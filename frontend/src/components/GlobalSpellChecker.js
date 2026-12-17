@@ -279,17 +279,17 @@ const GlobalSpellChecker = () => {
     setUnderlines(allRects);
   }, []);
 
-  const scheduleScan = useCallback((immediate = false) => {
+  const scheduleScan = useCallback((immediate = false, includeOthers = true) => {
     if (immediate) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = requestAnimationFrame(() => {
-        recomputeUnderlines(true);
+        recomputeUnderlines(includeOthers);
       });
       return;
     }
     if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
     scanTimerRef.current = setTimeout(() => {
-      recomputeUnderlines(true);
+      recomputeUnderlines(includeOthers);
     }, 180);
   }, [recomputeUnderlines]);
 
@@ -549,10 +549,10 @@ const GlobalSpellChecker = () => {
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
       typingTimerRef.current = setTimeout(() => {
         isTypingRef.current = false;
-        scheduleScan(true);
+        scheduleScan(true, true);
       }, 900);
 
-      scheduleScan(true);
+      scheduleScan(false, false);
     };
 
     const handleKeyDown = (e) => {

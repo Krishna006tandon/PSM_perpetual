@@ -43,4 +43,7 @@ const nodeSchema = new mongoose.Schema({
   customData: { type: Map, of: mongoose.Schema.Types.Mixed, default: {} }
 }, { timestamps: true });
 
+nodeSchema.index({ studyId: 1, order: 1, createdAt: 1 });
+nodeSchema.index({ companyCode: 1, studyId: 1 });
+
 module.exports = mongoose.model('Node', nodeSchema);

@@ -40,4 +40,7 @@ const teamMemberSchema = new mongoose.Schema({
   }
 });
 
+teamMemberSchema.index({ studyId: 1, email: 1 });
+teamMemberSchema.index({ email: 1 });
+
 module.exports = mongoose.model('TeamMember', teamMemberSchema);

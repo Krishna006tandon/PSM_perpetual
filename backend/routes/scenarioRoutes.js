@@ -5,6 +5,7 @@ const auth = require('../middleware/auth');
 const checkStudyAccess = require('../middleware/checkStudyAccess');
 const { isStudyEditor, isActionOwner, isManagerRole, resolveEffectiveRole, requireStudyEditor } = require('../middleware/roleAuth');
 const { syncBowTiesFromPHA } = require('../services/bowtieSyncService');
+const { sendActionNotificationEmail } = require('../services/actionEmailService');
 
 const getMapOrObjVal = (mapOrObj, key) => {
   if (!mapOrObj) return '';
@@ -173,10 +174,22 @@ router.get('/:studyId', async (req, res) => {
     }
     
     // Populate the referenced data efficiently with selected fields and lean()
-    let query = Scenario.find(filter)
-      .populate('nodeId', 'description intention boundary order customData nodeNumber')
-      .populate('deviationId', 'deviationAuto deviation guidewords parameter processFlowMaterial locationFrom locationTo order customData')
-      .populate('causeId', 'description categoryType equipment instrument order customData')
+    let query = Scenario.find(filter);
+
+    if (req.query.summary === 'true') {
+      query = query
+        .select('nodeId deviationId causeId consequenceGroupId safeguardGroupId recommendationGroupId presentProtection additionalProtection recommendationNo order')
+        .populate('nodeId', 'description order nodeNumber')
+        .populate('deviationId', 'deviationAuto order')
+        .populate('causeId', 'description order');
+    } else {
+      query = query
+        .populate('nodeId', 'description intention boundary order customData nodeNumber')
+        .populate('deviationId', 'deviationAuto deviation guidewords parameter processFlowMaterial locationFrom locationTo order customData')
+        .populate('causeId', 'description categoryType equipment instrument order customData');
+    }
+
+    query = query
       .sort({ order: 1 })
       .lean();
 
@@ -342,6 +355,25 @@ router.put('/:id', async (req, res) => {
       if (incomingBody.remarks !== undefined) updateFields.remarks = incomingBody.remarks;
     }
 
+    const previousOwner = String(getMapOrObjVal(existing.actionTrackingData, 'assignAction') || '').trim();
+    const hasAssignActionUpdate =
+      (updateFields.actionTrackingData &&
+        typeof updateFields.actionTrackingData === 'object' &&
+        updateFields.actionTrackingData.assignAction !== undefined) ||
+      updateFields['actionTrackingData.assignAction'] !== undefined;
+    const incomingOwner = hasAssignActionUpdate
+      ? String(
+          updateFields['actionTrackingData.assignAction'] !== undefined
+            ? updateFields['actionTrackingData.assignAction']
+            : updateFields.actionTrackingData.assignAction || ''
+        ).trim()
+      : '';
+    const shouldNotifyAssignment = Boolean(
+      hasAssignActionUpdate &&
+      incomingOwner &&
+      incomingOwner.toLowerCase() !== previousOwner.toLowerCase()
+    );
+
     const historyEntries = buildActionHistoryEntries(
       existing,
       updateFields,
@@ -374,6 +406,18 @@ router.put('/:id', async (req, res) => {
       .populate('nodeId')
       .populate('deviationId')
       .populate('causeId');
+
+    if (shouldNotifyAssignment && updatedScenario) {
+      const emailNotification = await sendActionNotificationEmail({
+        scenario: updatedScenario,
+        assigneeName: incomingOwner,
+        assignedBy: req.user,
+        mode: 'assigned'
+      });
+      const responsePayload = updatedScenario.toObject ? updatedScenario.toObject() : { ...updatedScenario };
+      responsePayload.emailNotification = emailNotification;
+      return res.json(responsePayload);
+    }
 
     res.json(updatedScenario);
   } catch (err) {
@@ -564,7 +608,17 @@ router.post('/:id/action-reminder', async (req, res) => {
       .populate('deviationId')
       .populate('causeId');
 
-    res.json(updatedScenario);
+    const emailNotification = await sendActionNotificationEmail({
+      scenario: updatedScenario,
+      assigneeName: assignedOwner,
+      assignedBy: req.user,
+      mode: 'reminder',
+      customMessage: message
+    });
+
+    const responsePayload = updatedScenario.toObject ? updatedScenario.toObject() : { ...updatedScenario };
+    responsePayload.emailNotification = emailNotification;
+    res.json(responsePayload);
   } catch (err) {
     res.status(400).json({ message: err.message });
   }

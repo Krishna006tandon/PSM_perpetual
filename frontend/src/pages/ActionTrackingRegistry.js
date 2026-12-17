@@ -48,6 +48,9 @@ const ActionTrackingRegistry = ({
   const [extensionModalState, setExtensionModalState] = useState(null); // { scenario, requestedDueDate, reason, saving }
   const [reviewModalState, setReviewModalState] = useState(null); // { scenario, decision, reviewComment, saving }
   const [sendingReminderId, setSendingReminderId] = useState(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [emailNotice, setEmailNotice] = useState(null);
+  const emailNoticeTimerRef = useRef(null);
   const scenariosRef = useRef([]);
 
   useEffect(() => {
@@ -141,10 +144,46 @@ const ActionTrackingRegistry = ({
     }
   };
 
+  const showEmailNotice = (emailNotification, mode = 'assigned') => {
+    if (!emailNotification) return;
+    if (emailNoticeTimerRef.current) clearTimeout(emailNoticeTimerRef.current);
+
+    if (emailNotification.sent) {
+      const target = emailNotification.recipientEmail
+        ? `${emailNotification.recipientName} (${emailNotification.recipientEmail})`
+        : (emailNotification.recipientName || 'Responsible Person');
+      setEmailNotice({
+        type: 'success',
+        text: mode === 'reminder'
+          ? `📧 Reminder email sent to ${target} with action details.`
+          : `📧 Action details sent via email to ${target}.`
+      });
+    } else if (!emailNotification.skipped) {
+      setEmailNotice({
+        type: 'warning',
+        text: `⚠️ Assigned to ${emailNotification.recipientName || 'Responsible Person'}, but email was not sent: ${emailNotification.reason || 'Unknown error'}`
+      });
+    }
+
+    emailNoticeTimerRef.current = setTimeout(() => {
+      setEmailNotice(null);
+    }, 7000);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (emailNoticeTimerRef.current) clearTimeout(emailNoticeTimerRef.current);
+    };
+  }, []);
+
   const mergeUpdatedScenario = (updated) => {
     if (!updated || !updated._id) return;
+    const { emailNotification, ...cleanUpdated } = updated;
+    if (emailNotification) {
+      showEmailNotice(emailNotification, 'assigned');
+    }
     setScenarios(prev => {
-      const next = prev.map(sc => (sc._id === updated._id ? updated : sc));
+      const next = prev.map(sc => (sc._id === cleanUpdated._id ? cleanUpdated : sc));
       scenariosRef.current = next;
       return next;
     });
@@ -549,8 +588,23 @@ const ActionTrackingRegistry = ({
         throw new Error(err.message || 'Failed to send reminder');
       }
       const updated = await res.json();
-      setScenarios(prev => prev.map(item => (item._id === updated._id ? updated : item)));
-      alert(`Reminder sent to ${(sc.actionTrackingData && sc.actionTrackingData.assignAction) || 'Action Owner'}!`);
+      const { emailNotification, ...cleanUpdated } = updated;
+      setScenarios(prev => {
+        const next = prev.map(item => (item._id === cleanUpdated._id ? cleanUpdated : item));
+        scenariosRef.current = next;
+        return next;
+      });
+      if (emailNotification) {
+        showEmailNotice(emailNotification, 'reminder');
+      }
+      const ownerLabel = (sc.actionTrackingData && sc.actionTrackingData.assignAction) || 'Action Owner';
+      if (emailNotification && emailNotification.sent) {
+        alert(`Reminder email sent to ${emailNotification.recipientName || ownerLabel} (${emailNotification.recipientEmail})!`);
+      } else if (emailNotification && emailNotification.reason) {
+        alert(`Reminder logged in history, but email was not sent: ${emailNotification.reason}`);
+      } else {
+        alert(`Reminder sent to ${ownerLabel}!`);
+      }
     } catch (err) {
       alert(err.message || 'Failed to send reminder');
     } finally {
@@ -877,6 +931,27 @@ const ActionTrackingRegistry = ({
           <button
             type="button"
             className="btn-manage-columns"
+            disabled={isRefreshing}
+            onClick={async () => {
+              if (isRefreshing) return;
+              setIsRefreshing(true);
+              try {
+                if (canUpdateStatus) {
+                  await handleManualSave();
+                }
+                await fetchData();
+              } finally {
+                setIsRefreshing(false);
+              }
+            }}
+            style={{ backgroundColor: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1' }}
+            title="Refresh Action Tracking data from server"
+          >
+            {isRefreshing ? '⏳ Refreshing...' : '🔄 Refresh'}
+          </button>
+          <button
+            type="button"
+            className="btn-manage-columns"
             onClick={() => setIsSummaryModalOpen(true)}
             style={{ backgroundColor: '#0f766e', color: '#ffffff', border: 'none' }}
             title="View Action Tracking Summary & Recent Update History"
@@ -897,6 +972,42 @@ const ActionTrackingRegistry = ({
             </button>
           )}
         </div>
+
+        {emailNotice && (
+          <div
+            style={{
+              marginBottom: '12px',
+              padding: '10px 14px',
+              borderRadius: '8px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              fontSize: '13px',
+              fontWeight: 600,
+              backgroundColor: emailNotice.type === 'success' ? '#ecfdf5' : '#fffbeb',
+              color: emailNotice.type === 'success' ? '#065f46' : '#92400e',
+              border: `1px solid ${emailNotice.type === 'success' ? '#a7f3d0' : '#fde68a'}`
+            }}
+          >
+            <span>{emailNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setEmailNotice(null)}
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                color: 'inherit',
+                fontWeight: 700,
+                fontSize: '14px'
+              }}
+              title="Dismiss"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         <div className="dynamic-table-wrapper">
           <table className="dynamic-table">
@@ -1106,8 +1217,16 @@ const ActionTrackingRegistry = ({
                       }}
                     >
                       <option value=""></option>
+                      {sc.actionTrackingData?.assignAction &&
+                        !teamMembers.some(m => m.fullName === sc.actionTrackingData.assignAction) && (
+                          <option value={sc.actionTrackingData.assignAction}>
+                            {sc.actionTrackingData.assignAction}
+                          </option>
+                      )}
                       {teamMembers.map((member, i) => (
-                        <option key={i} value={member.fullName}>{member.fullName}</option>
+                        <option key={member._id || i} value={member.fullName}>
+                          {member.fullName}{member.email ? '' : ' (no email)'}
+                        </option>
                       ))}
                     </select>
                   </td>

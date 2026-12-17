@@ -18,21 +18,42 @@ const AutoResizeTextarea = ({
 }) => {
   const textareaRef = useRef(null);
   const lastWidthRef = useRef(0);
+  const borderVerticalRef = useRef(null);
+  const lastMeasuredRef = useRef({ value: undefined, width: 0, minHeight: undefined });
 
-  const adjustHeight = useCallback(() => {
+  const adjustHeight = useCallback((force = false) => {
     const el = textareaRef.current;
     if (!el) return;
+
+    const currentValue = el.value || '';
+    const currentWidth = el.clientWidth;
+    if (
+      !force &&
+      lastMeasuredRef.current.value === currentValue &&
+      lastMeasuredRef.current.minHeight === minHeight &&
+      (currentWidth === 0 || Math.abs(currentWidth - lastMeasuredRef.current.width) <= 1)
+    ) {
+      return;
+    }
+
+    if (borderVerticalRef.current === null) {
+      const computed = window.getComputedStyle(el);
+      borderVerticalRef.current =
+        (parseFloat(computed.borderTopWidth) || 0) +
+        (parseFloat(computed.borderBottomWidth) || 0);
+    }
 
     // Reset height temporarily so scrollHeight can shrink if content was deleted
     el.style.height = 'auto';
 
-    // Account for box-sizing border
-    const computed = window.getComputedStyle(el);
-    const borderTop = parseFloat(computed.borderTopWidth) || 0;
-    const borderBottom = parseFloat(computed.borderBottomWidth) || 0;
-
-    const targetHeight = Math.ceil(el.scrollHeight + borderTop + borderBottom);
+    const targetHeight = Math.ceil(el.scrollHeight + borderVerticalRef.current);
     el.style.height = `${Math.max(targetHeight, minHeight)}px`;
+
+    lastMeasuredRef.current = {
+      value: currentValue,
+      width: currentWidth || lastMeasuredRef.current.width,
+      minHeight
+    };
   }, [minHeight]);
 
   useLayoutEffect(() => {
@@ -43,29 +64,26 @@ const AutoResizeTextarea = ({
     const el = textareaRef.current;
     if (!el) return;
 
+    lastWidthRef.current = el.clientWidth;
     adjustHeight();
 
-    let ro;
     if (window.ResizeObserver) {
-      ro = new ResizeObserver((entries) => {
+      const ro = new ResizeObserver((entries) => {
         for (const entry of entries) {
           const width = entry.contentRect.width;
           if (width > 0 && Math.abs(width - lastWidthRef.current) > 1) {
             lastWidthRef.current = width;
-            adjustHeight();
+            adjustHeight(true);
           }
         }
       });
       ro.observe(el);
+      return () => ro.disconnect();
     }
 
-    const handleResize = () => adjustHeight();
+    const handleResize = () => adjustHeight(true);
     window.addEventListener('resize', handleResize);
-
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      if (ro) ro.disconnect();
-    };
+    return () => window.removeEventListener('resize', handleResize);
   }, [adjustHeight]);
 
   const handleChange = (e) => {
@@ -105,4 +123,4 @@ const AutoResizeTextarea = ({
   );
 };
 
-export default AutoResizeTextarea;
+export default React.memo(AutoResizeTextarea);

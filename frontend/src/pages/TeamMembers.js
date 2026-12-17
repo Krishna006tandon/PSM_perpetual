@@ -30,6 +30,17 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
   // Credential Email Status State
   const [statusBanner, setStatusBanner] = useState(null);
   const [sendingCredentialsId, setSendingCredentialsId] = useState(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const handleRefreshMembers = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await fetchMembers();
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   const membersRef = useRef([]);
   const teamListRef = useRef(null);
@@ -426,6 +437,16 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
                 ▶
               </button>
             </div>
+            <button
+              type="button"
+              className="btn-scroll-cols"
+              onClick={handleRefreshMembers}
+              disabled={isRefreshing}
+              title="Refresh team members list"
+              style={{ padding: '6px 12px', fontSize: '12px', fontWeight: '600' }}
+            >
+              {isRefreshing ? '⏳ Refreshing...' : '🔄 Refresh'}
+            </button>
             {canEdit && <button className="btn-add-member" style={{backgroundColor: '#10b981'}} onClick={() => {
               setDateInput(new Date().toISOString().split('T')[0]);
               setShowAddDateModal(true);

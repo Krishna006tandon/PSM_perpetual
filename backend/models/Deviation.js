@@ -39,6 +39,9 @@ const deviationSchema = new mongoose.Schema({
   customData: { type: Map, of: mongoose.Schema.Types.Mixed, default: {} }
 }, { timestamps: true });
 
+deviationSchema.index({ studyId: 1, order: 1 });
+deviationSchema.index({ companyCode: 1, studyId: 1 });
+
 // Helper to build deviationAuto from components
 const computeDeviationText = (doc) => {
   const parts = [];

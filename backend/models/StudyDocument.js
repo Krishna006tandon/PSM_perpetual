@@ -44,4 +44,6 @@ const studyDocumentSchema = new mongoose.Schema({
   customData: { type: Map, of: mongoose.Schema.Types.Mixed, default: {} }
 }, { timestamps: true });
 
+studyDocumentSchema.index({ studyId: 1, order: 1 });
+
 module.exports = mongoose.model('StudyDocument', studyDocumentSchema);

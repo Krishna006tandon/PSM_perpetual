@@ -39,4 +39,7 @@ const causeSchema = new mongoose.Schema({
   customData: { type: Map, of: mongoose.Schema.Types.Mixed, default: {} }
 }, { timestamps: true });
 
+causeSchema.index({ studyId: 1, order: 1 });
+causeSchema.index({ companyCode: 1, studyId: 1 });
+
 module.exports = mongoose.model('Cause', causeSchema);

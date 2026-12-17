@@ -5,7 +5,7 @@ const Study = require('../models/Study');
 
 module.exports = async function(req, res, next) {
   try {
-    const user = await User.findById(req.user.userId);
+    const user = req._authUser || await User.findById(req.user.userId).select('role email companyCode').lean();
     const userRole = (user && user.role) ? user.role.trim().toLowerCase() : '';
     const isOrgAdmin = Boolean(user && (userRole === 'admin' || userRole === 'superadmin' || userRole === 'owner'));
 
@@ -29,7 +29,7 @@ module.exports = async function(req, res, next) {
     }
 
     // Check if user belongs to same companyCode as study
-    let studyDoc = await Study.findById(studyId);
+    let studyDoc = await Study.findById(studyId).select('companyCode').lean();
 
     // Some routes mount /:studyId middleware before /:id item routes (e.g. PUT /api/scenarios/:id).
     // If no Study matches studyId, resolve the parent studyId from the item document.
@@ -37,26 +37,26 @@ module.exports = async function(req, res, next) {
       let itemDoc = null;
       if (req.baseUrl.includes('/api/scenarios')) {
         const Scenario = require('../models/Scenario');
-        itemDoc = await Scenario.findById(studyId).select('studyId');
+        itemDoc = await Scenario.findById(studyId).select('studyId').lean();
       } else if (req.baseUrl.includes('/api/deviations')) {
         const Deviation = require('../models/Deviation');
-        itemDoc = await Deviation.findById(studyId).select('studyId');
+        itemDoc = await Deviation.findById(studyId).select('studyId').lean();
       } else if (req.baseUrl.includes('/api/causes')) {
         const Cause = require('../models/Cause');
-        itemDoc = await Cause.findById(studyId).select('studyId');
+        itemDoc = await Cause.findById(studyId).select('studyId').lean();
       } else if (req.baseUrl.includes('/api/nodes')) {
         const Node = require('../models/Node');
-        itemDoc = await Node.findById(studyId).select('studyId');
+        itemDoc = await Node.findById(studyId).select('studyId').lean();
       } else if (req.baseUrl.includes('/api/teams')) {
         const TeamMember = require('../models/TeamMember');
-        itemDoc = await TeamMember.findById(studyId).select('studyId');
+        itemDoc = await TeamMember.findById(studyId).select('studyId').lean();
       } else if (req.baseUrl.includes('/api/bowtie')) {
         const BowTie = require('../models/BowTie');
-        itemDoc = await BowTie.findById(studyId).select('studyId');
+        itemDoc = await BowTie.findById(studyId).select('studyId').lean();
       }
       if (itemDoc && itemDoc.studyId) {
         studyId = itemDoc.studyId;
-        studyDoc = await Study.findById(studyId);
+        studyDoc = await Study.findById(studyId).select('companyCode').lean();
       }
     }
 
@@ -72,7 +72,7 @@ module.exports = async function(req, res, next) {
       ? await TeamMember.findOne({
           studyId: studyId,
           email: { $regex: new RegExp(`^${userEmail.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i') }
-        }).select('role')
+        }).select('role').lean()
       : null;
 
     req.studyRole = (membership && membership.role) ? membership.role : (user ? user.role : '');

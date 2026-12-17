@@ -321,6 +321,8 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   const [nodes, setNodes] = useState([]);
   const [riskCriteria, setRiskCriteria] = useState(null);
   const [selectedNodeId, setSelectedNodeId] = useState('');
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [suggestionSyncTick, setSuggestionSyncTick] = useState(0);
   const pendingSavesRef = useRef(new Set());
   const tableRef = useRef(null);
   const scenariosRef = useRef([]);
@@ -530,6 +532,10 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   const [scenarios, setScenarios] = useState([]);
   useEffect(() => {
     scenariosRef.current = scenarios;
+    const timer = setTimeout(() => {
+      setSuggestionSyncTick(t => t + 1);
+    }, 1500);
+    return () => clearTimeout(timer);
   }, [scenarios]);
   useEffect(() => {
     nodesRef.current = nodes;
@@ -645,7 +651,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     }
   }, [recentlyDeleted, study?._id]);
 
-  // Extract unique text from all scenarios for autocomplete
+  // Extract unique text from all scenarios for autocomplete (debounced via suggestionSyncTick so typing stays instant)
   const uniqueSuggestions = useMemo(() => {
     const dev = new Set();
     const causes = new Set();
@@ -653,19 +659,21 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     const consUlt = new Set();
     const prots = new Set();
     const recs = new Set();
-    
+
     const processText = (text, set) => {
       if (!text) return;
       const t = text.trim();
       set.add(t); // Add the full phrase
       // Add individual words (length > 2)
       const words = t.split(/[\s,.;:()]+/);
-      words.forEach(w => {
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
         if (w.length > 2 && isNaN(w)) set.add(w);
-      });
+      }
     };
-    
-    scenarios.forEach(sc => {
+
+    const currentScenarios = scenariosRef.current || scenarios;
+    currentScenarios.forEach(sc => {
       processText(sc.deviationId?.deviationAuto, dev);
       processText(sc.causeId?.description, causes);
       processText(sc.consequencesImmediate, consImm);
@@ -673,7 +681,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       processText(sc.presentProtection, prots);
       processText(sc.additionalProtection, recs);
     });
-    
+
     return {
       deviations: Array.from(dev),
       causes: Array.from(causes),
@@ -682,7 +690,8 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       prots: Array.from(prots),
       recs: Array.from(recs)
     };
-  }, [scenarios]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suggestionSyncTick, scenarios.length]);
 
   // Combined 18 default deviations + any custom study deviations
   const deviationSuggestions = useMemo(() => {
@@ -708,13 +717,20 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     return !!(target?.additionalProtection && target.additionalProtection.trim() !== '');
   };
 
+  // Only re-sort/re-index study recommendations & safeguards when order/grouping/protection text actually changes
+  const protectionSignature = useMemo(
+    () => scenarios.map(s => `${s._id}|${s.order ?? ''}|${s.recommendationGroupId || ''}|${s.safeguardGroupId || ''}|${s.additionalProtection || ''}|${s.presentProtection || ''}`).join('\n'),
+    [scenarios]
+  );
+
   const { studyRecNumberMap, nextRecNo, studySafeNumberMap } = useMemo(() => {
-    const currentScMap = new Map(scenarios.map(s => [s._id, s]));
-    const baseList = (allStudyScenarios && allStudyScenarios.length > 0) ? allStudyScenarios : scenarios;
+    const activeScenarios = scenariosRef.current || scenarios;
+    const currentScMap = new Map(activeScenarios.map(s => [s._id, s]));
+    const baseList = (allStudyScenarios && allStudyScenarios.length > 0) ? allStudyScenarios : activeScenarios;
     let combined = baseList.map(s => currentScMap.get(s._id) || s);
 
     const combinedIds = new Set(combined.map(s => s._id));
-    scenarios.forEach(s => {
+    activeScenarios.forEach(s => {
       if (!combinedIds.has(s._id)) {
         combined.push(s);
       }
@@ -728,9 +744,10 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       nextRecNo: registry.nextRecNo,
       studySafeNumberMap: safeRegistry.studySafeMap
     };
-  }, [allStudyScenarios, scenarios, nodes]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allStudyScenarios, nodes, protectionSignature]);
 
-  // Group scenarios visually by Deviation and Cause
+  // Group scenarios visually by Deviation and Cause in a single O(N) pass
   const processedScenarios = useMemo(() => {
     if (!scenarios || scenarios.length === 0) return [];
     
@@ -782,17 +799,27 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       const idB = b._id || '';
       return idA.localeCompare(idB);
     });
-    
-    // First determine isNewDev, isNewCause, isNewCons, isNewSafe, and isNewRec for each row
-    const isNewRecList = [];
+
+    const result = new Array(sortedScenarios.length);
+    let devNum = 0;
+    let causeNum = 0;
+    let consNum = 0;
+    let safeNum = 0;
+    let currentDevStart = 0;
+    let currentCauseStart = 0;
+    let currentConsStart = 0;
+    let currentSafeStart = 0;
+    let currentRecStart = 0;
+
     for (let i = 0; i < sortedScenarios.length; i++) {
       const sc = sortedScenarios[i];
       const prevSc = i > 0 ? sortedScenarios[i - 1] : null;
-      
+
       const isNewDev = !prevSc || sc.deviationId?._id !== prevSc.deviationId?._id;
       const isNewCause = isNewDev || sc.causeId?._id !== prevSc.causeId?._id;
       const isNewCons = isNewCause || getConsKey(sc) !== getConsKey(prevSc);
-      
+      const isNewSafe = isNewCons || getSafeKey(sc) !== getSafeKey(prevSc);
+
       let isNewRec = isNewCons;
       if (!isNewRec && prevSc) {
         if (sc.recommendationGroupId) {
@@ -805,132 +832,65 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           }
         }
       }
-      isNewRecList.push(isNewRec);
-    }
-    
-    const result = [];
-    let devNum = 0;
-    let causeNum = 0;
-    let consNum = 0;
-    let safeNum = 0;
 
-    for (let i = 0; i < sortedScenarios.length; i++) {
-      const sc = sortedScenarios[i];
-      const prevSc = i > 0 ? sortedScenarios[i - 1] : null;
-      
-      const isNewDev = !prevSc || sc.deviationId?._id !== prevSc.deviationId?._id;
-      const isNewCause = isNewDev || sc.causeId?._id !== prevSc.causeId?._id;
-      const isNewCons = isNewCause || getConsKey(sc) !== getConsKey(prevSc);
-      const isNewSafe = isNewCons || getSafeKey(sc) !== getSafeKey(prevSc);
-      const isNewRec = isNewRecList[i];
-      
       if (isNewDev) {
+        currentDevStart = i;
         devNum++;
         causeNum = 0;
       }
       if (isNewCause) {
+        currentCauseStart = i;
         causeNum++;
         consNum = 0;
       }
       if (isNewCons) {
+        currentConsStart = i;
         consNum++;
         safeNum = 0;
       }
       if (isNewSafe) {
+        currentSafeStart = i;
         safeNum++;
       }
-      
-      let devSpanCount = 0;
-      let causeSpanCount = 0;
-      let consSpanCount = 0;
-      let safeSpanCount = 0;
-      let recSpanCount = 0;
-      
-      if (isNewDev) {
-        for (let j = i; j < sortedScenarios.length; j++) {
-          if (sortedScenarios[j].deviationId?._id === sc.deviationId?._id) devSpanCount++;
-          else break;
-        }
-      }
-      
-      if (isNewCause) {
-        for (let j = i; j < sortedScenarios.length; j++) {
-          if (sortedScenarios[j].deviationId?._id === sc.deviationId?._id && sortedScenarios[j].causeId?._id === sc.causeId?._id) causeSpanCount++;
-          else break;
-        }
-      }
-
-      if (isNewCons) {
-        for (let j = i; j < sortedScenarios.length; j++) {
-          if (sortedScenarios[j].deviationId?._id === sc.deviationId?._id && 
-              sortedScenarios[j].causeId?._id === sc.causeId?._id &&
-              getConsKey(sortedScenarios[j]) === getConsKey(sc)) consSpanCount++;
-          else break;
-        }
-      }
-
-      if (isNewSafe) {
-        for (let j = i; j < sortedScenarios.length; j++) {
-          if (sortedScenarios[j].deviationId?._id === sc.deviationId?._id && 
-              sortedScenarios[j].causeId?._id === sc.causeId?._id &&
-              getConsKey(sortedScenarios[j]) === getConsKey(sc) &&
-              getSafeKey(sortedScenarios[j]) === getSafeKey(sc)) safeSpanCount++;
-          else break;
-        }
-      }
-
       if (isNewRec) {
-        recSpanCount = 1;
-        for (let j = i + 1; j < sortedScenarios.length; j++) {
-          const nextSc = sortedScenarios[j];
-          const sameDev = nextSc.deviationId?._id === sc.deviationId?._id;
-          const sameCause = nextSc.causeId?._id === sc.causeId?._id;
-          const sameCons = getConsKey(nextSc) === getConsKey(sc);
-          if (sameDev && sameCause && sameCons && !isNewRecList[j]) {
-            recSpanCount++;
-          } else {
-            break;
-          }
-        }
+        currentRecStart = i;
       }
-      
-      result.push({
+
+      const recText = (sc.additionalProtection || '').trim();
+      const displayRecNo = recText !== ''
+        ? (studyRecNumberMap.get(normalizeRecText(recText)) || nextRecNo)
+        : '';
+
+      const safeText = (sc.presentProtection || '').trim();
+      const displaySafeNo = safeText !== ''
+        ? (studySafeNumberMap.get(normalizeRecText(safeText)) || '')
+        : '';
+
+      result[i] = {
         ...sc,
         isNewDev,
-        devSpanCount,
+        devSpanCount: 0,
         isNewCause,
-        causeSpanCount,
+        causeSpanCount: 0,
         isNewCons,
-        consSpanCount,
+        consSpanCount: 0,
         isNewSafe,
-        safeSpanCount,
+        safeSpanCount: 0,
         isNewRec,
-        recSpanCount,
+        recSpanCount: 0,
         badgeDev: `${devNum}`,
         badgeCause: `${devNum}.${causeNum}`,
         badgeCons: `${devNum}.${causeNum}.${consNum}`,
-        badgeSafe: `${devNum}.${causeNum}.${consNum}.${safeNum}`
-      });
-    }
-    
-    // Dynamic sequential recommendation & safeguard numbering across the study (unified with registries)
-    for (let i = 0; i < result.length; i++) {
-      const sc = result[i];
-      const recText = (sc.additionalProtection || '').trim();
-      if (recText !== '') {
-        const key = normalizeRecText(recText);
-        sc.displayRecNo = studyRecNumberMap.get(key) || nextRecNo;
-      } else {
-        sc.displayRecNo = '';
-      }
+        badgeSafe: `${devNum}.${causeNum}.${consNum}.${safeNum}`,
+        displayRecNo,
+        displaySafeNo
+      };
 
-      const safeText = (sc.presentProtection || '').trim();
-      if (safeText !== '') {
-        const sKey = normalizeRecText(safeText);
-        sc.displaySafeNo = studySafeNumberMap.get(sKey) || '';
-      } else {
-        sc.displaySafeNo = '';
-      }
+      result[currentDevStart].devSpanCount++;
+      result[currentCauseStart].causeSpanCount++;
+      result[currentConsStart].consSpanCount++;
+      result[currentSafeStart].safeSpanCount++;
+      result[currentRecStart].recSpanCount++;
     }
 
     return result;
@@ -948,7 +908,8 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     const equipments = new Set();
     const instruments = new Set();
 
-    scenarios.forEach(sc => {
+    const currentScenarios = scenariosRef.current || scenarios;
+    currentScenarios.forEach(sc => {
       if (sc.deviationId) {
         if (sc.deviationId.guidewords) guidewords.add(sc.deviationId.guidewords);
         if (sc.deviationId.parameter) parameters.add(sc.deviationId.parameter);
@@ -990,7 +951,8 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       equipments: Array.from(equipments).sort(),
       instruments: Array.from(instruments).sort()
     };
-  }, [scenarios, allDeviations, allCauses, nodes]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allDeviations, allCauses, nodes, suggestionSyncTick, scenarios.length]);
 
   useEffect(() => {
     fetchNodes();
@@ -1118,7 +1080,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   const fetchStudyRecommendations = async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_BASE}/api/scenarios/${study._id}`, {
+      const res = await fetch(`${API_BASE}/api/scenarios/${study._id}?summary=true`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (res.ok) {
@@ -1239,6 +1201,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
 
         scenariosRef.current = data;
         setScenarios(data);
+        setSuggestionSyncTick(t => t + 1);
 
         const targetScenarioId = localStorage.getItem('targetScenarioId');
         if (targetScenarioId) {
@@ -4750,6 +4713,39 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     }
   };
 
+  const handleRefreshWorksheet = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      if (canEdit) {
+        const saveResult = await handleManualSave();
+        if (saveResult && saveResult.ok === false) {
+          const msg = saveResult.error ? `\n\nReason: ${saveResult.error}` : '';
+          const proceed = window.confirm(
+            `⚠️ Some unsaved worksheet changes could not be saved before refreshing.${msg}\n\nClick "OK" to refresh anyway (unsaved edits may be lost), or "Cancel" to stay.`
+          );
+          if (!proceed) return;
+        }
+      }
+      if (pendingSavesRef.current.size > 0) {
+        await Promise.allSettled(Array.from(pendingSavesRef.current));
+      }
+
+      const activeNodeId = selectedNodeId;
+      await Promise.allSettled([
+        fetchNodes(),
+        fetchRiskCriteria(),
+        fetchAllDeviations(),
+        fetchAllCauses(),
+        fetchStudyRecommendations(),
+        activeNodeId ? fetchScenarios(activeNodeId, true) : Promise.resolve()
+      ]);
+      setSuggestionSyncTick(t => t + 1);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
   return (
     <StudyLayout activeTab="pha-worksheets" onBack={onBack} onNavigate={onNavigate} theme={theme} toggleTheme={toggleTheme}>
       <div className="pha-container-flush">
@@ -4883,6 +4879,14 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
               onSave={handleManualSave}
             />
           )}
+          <button
+            className="toolbar-btn"
+            onClick={handleRefreshWorksheet}
+            disabled={isRefreshing}
+            title="Refresh worksheet data from server"
+          >
+            {isRefreshing ? '⏳ Refreshing...' : '🔄 Refresh'}
+          </button>
           {canEdit && (
             <button className="toolbar-btn add-btn" onClick={handleQuickAddDeviation} disabled={!selectedNodeId}>
               <span style={{fontSize:'14px'}}>⊕</span> Add Deviation

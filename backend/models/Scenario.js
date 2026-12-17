@@ -84,4 +84,10 @@ const scenarioSchema = new mongoose.Schema({
   order: { type: Number, default: 0 }
 }, { timestamps: true });
 
+scenarioSchema.index({ studyId: 1, nodeId: 1, order: 1 });
+scenarioSchema.index({ studyId: 1, order: 1 });
+scenarioSchema.index({ studyId: 1, isLopa: 1 });
+scenarioSchema.index({ studyId: 1, consequenceGroupId: 1 });
+scenarioSchema.index({ companyCode: 1, updatedAt: -1 });
+
 module.exports = mongoose.model('Scenario', scenarioSchema);

@@ -31,7 +31,7 @@ router.use('/:studyId', checkStudyAccess);
 // GET all causes for a specific study
 router.get('/:studyId', async (req, res) => {
   try {
-    const causes = await Cause.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1 });
+    const causes = await Cause.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1 }).lean();
     res.json(causes);
   } catch (err) {
     res.status(500).json({ message: err.message });

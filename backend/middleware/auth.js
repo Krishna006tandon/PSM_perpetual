@@ -22,11 +22,14 @@ module.exports = async function(req, res, next) {
     const decoded = jwt.verify(token, JWT_SECRET);
     
     // Fetch the user from DB to guarantee companyCode and role are present
-    const user = await User.findById(decoded.userId || decoded);
+    const user = await User.findById(decoded.userId || decoded)
+      .select('companyCode role name email lastActiveAt')
+      .lean();
     if (!user) {
       return res.status(401).json({ error: 'User no longer exists' });
     }
 
+    req._authUser = user;
     req.user = {
       userId: user._id.toString(),
       companyCode: user.companyCode,

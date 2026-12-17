@@ -160,7 +160,7 @@ router.delete('/:studyId/marked-pids/:pidId', async (req, res) => {
 // GET all nodes for a specific study
 router.get('/:studyId', async (req, res) => {
   try {
-    const rawNodes = await Node.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1, createdAt: 1 });
+    const rawNodes = await Node.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ order: 1, createdAt: 1 }).lean();
     res.json(sortNodes(rawNodes));
   } catch (err) {
     res.status(500).json({ message: err.message });

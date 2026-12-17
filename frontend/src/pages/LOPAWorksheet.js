@@ -123,6 +123,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
   const [lopaMapping, setLopaMapping] = useState(() => getLopaMapping());
   const [isTolerabilityModalOpen, setIsTolerabilityModalOpen] = useState(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [fetchPickerState, setFetchPickerState] = useState(null); // { scenarioId, iplIndex, mode: 'replace' | 'add' }
   const [fetchSearch, setFetchSearch] = useState('');
   const [fetchSourceTab, setFetchSourceTab] = useState('safeguards'); // 'safeguards' | 'bowtie'
@@ -368,6 +369,26 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [study._id]);
 
+  const handleRefreshLopa = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      if (canEdit) {
+        const saveResult = await handleManualSave();
+        if (saveResult && saveResult.ok === false) {
+          const msg = saveResult.error ? `\n\nReason: ${saveResult.error}` : '';
+          const proceed = window.confirm(
+            `⚠️ Some unsaved LOPA changes could not be saved before refreshing.${msg}\n\nClick "OK" to refresh anyway (unsaved edits may be lost), or "Cancel" to stay.`
+          );
+          if (!proceed) return;
+        }
+      }
+      await fetchData();
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
   const fetchData = async () => {
     setLoading(true);
     try {
@@ -377,7 +398,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
       const [colRes, scRes, allScRes, nodeRes, critRes, btRes] = await Promise.all([
         fetch(`${API_BASE}/api/columns/${study._id}/lopa`, { headers }),
         fetch(`${API_BASE}/api/scenarios/${study._id}?isLopa=true`, { headers }),
-        fetch(`${API_BASE}/api/scenarios/${study._id}`, { headers }),
+        fetch(`${API_BASE}/api/scenarios/${study._id}?summary=true`, { headers }),
         fetch(`${API_BASE}/api/nodes/${study._id}`, { headers }),
         fetch(`${API_BASE}/api/risk-criteria/${study._id}`, { headers }),
         fetch(`${API_BASE}/api/bowtie/study/${study._id}`, { headers }).catch(() => null)
@@ -1113,6 +1134,15 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
               onSave={handleManualSave}
             />
           )}
+          <button
+            type="button"
+            className="toolbar-btn"
+            onClick={handleRefreshLopa}
+            disabled={isRefreshing}
+            title="Refresh LOPA worksheet data from server"
+          >
+            {isRefreshing ? '⏳ Refreshing...' : '🔄 Refresh'}
+          </button>
           {canEdit && (
             <button className="btn-manage-columns" style={{ marginLeft: 0 }} onClick={() => setIsManageColumnsOpen(true)}>
               <span className="icon">◫</span> MANAGE COLUMNS

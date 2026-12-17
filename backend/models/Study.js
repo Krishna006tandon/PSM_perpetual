@@ -103,4 +103,7 @@ const studySchema = new mongoose.Schema({
   }
 }, { timestamps: true });
 
+studySchema.index({ companyCode: 1, lastAccessed: -1, updatedAt: -1 });
+studySchema.index({ companyCode: 1, owner: 1 });
+
 module.exports = mongoose.model('Study', studySchema);

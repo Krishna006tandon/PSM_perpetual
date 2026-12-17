@@ -347,3 +347,41 @@
   background: #fee2e2;
   border-color: #f87171;
 }
+
+.rec-lopa-cons-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rec-lopa-cons-card {
+  border-radius: 7px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  line-height: 1.35;
+}
+
+.rec-lopa-cons-card.immediate {
+  background: rgba(224, 242, 254, 0.7);
+  border-color: #bae6fd;
+  border-left: 3px solid #0284c7;
+}
+
+.rec-lopa-cons-card.ultimate {
+  background: rgba(255, 237, 213, 0.7);
+  border-color: #fed7aa;
+  border-left: 3px solid #ea580c;
+}
+
+.rec-lopa-cons-label {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-bottom: 2px;
+}
+
+.rec-lopa-cons-card.immediate .rec-lopa-cons-label { color: #0369a1; }
+.rec-lopa-cons-card.ultimate .rec-lopa-cons-label { color: #c2410c; }
+

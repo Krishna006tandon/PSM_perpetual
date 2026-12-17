@@ -733,12 +733,14 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
       const q = searchTerm.toLowerCase();
       sortedList = sortedList.filter(s => {
         const scText = getScenarioText(s, lopaMapping).toLowerCase();
+        const immText = (s.consequencesImmediate || '').toLowerCase();
+        const ultText = (s.consequencesUltimate || '').toLowerCase();
         const ieText = getInitiatingEventText(s, lopaMapping).toLowerCase();
         const nodeText = (s.nodeId?.description || '').toLowerCase();
         const iplTexts = getScenarioIpls(s).map(i => `${i.no || ''} ${i.description || ''}`).join(' ').toLowerCase();
         const recTexts = (s.lopaData?.recommendations || []).map(r => r.description || '').join(' ').toLowerCase();
         const remText = (s.lopaData?.remarks || '').toLowerCase();
-        return scText.includes(q) || ieText.includes(q) || nodeText.includes(q) || iplTexts.includes(q) || recTexts.includes(q) || remText.includes(q);
+        return scText.includes(q) || immText.includes(q) || ultText.includes(q) || ieText.includes(q) || nodeText.includes(q) || iplTexts.includes(q) || recTexts.includes(q) || remText.includes(q);
       });
     }
 
@@ -889,6 +891,19 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formattedScenarios]);
 
+  const getBothConsequencesText = (sc) => {
+    const imm = (sc.consequencesImmediate || '').trim();
+    const ult = (sc.consequencesUltimate || '').trim();
+    const customSrc = lopaMapping?.scenarioSource;
+    if (customSrc && !['consequencesImmediate', 'consequencesUltimate', 'bothConsequences'].includes(customSrc)) {
+      const mapped = getScenarioText(sc, lopaMapping);
+      if (ult && !mapped.includes(ult)) return `${mapped} | Ultimate: ${ult}`;
+      return mapped;
+    }
+    if (imm && ult) return `Immediate: ${imm} | Ultimate: ${ult}`;
+    return imm || ult || '';
+  };
+
   const exportToCSV = () => {
     const scCol = (lopaMapping.scenarioLabel || 'Scenario').toUpperCase();
     const ieCol = (lopaMapping.initiatingEventLabel || 'Initiating Event').toUpperCase();
@@ -938,7 +953,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
       csv += [
         escape(sc.badgeCons),
         escape(nodeName),
-        escape(getScenarioText(sc, lopaMapping)),
+        escape(getBothConsequencesText(sc)),
         escape(getInitiatingEventText(sc, lopaMapping)),
         escape(sc.lopaData?.freqOfInitiatingEvent),
         escape(getSeverityValue(sc, lopaMapping)),
@@ -1047,7 +1062,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
 
         const nodeName = sc.nodeId?.description ? `${nodeMap.get(sc.nodeId?._id) || 1}. ${sc.nodeId.description}` : `Node ${nodeMap.get(sc.nodeId?._id) || 1}`;
         return [
-          sc.badgeCons || '', nodeName, getScenarioText(sc, lopaMapping), getInitiatingEventText(sc, lopaMapping),
+          sc.badgeCons || '', nodeName, getBothConsequencesText(sc), getInitiatingEventText(sc, lopaMapping),
           sc.lopaData?.freqOfInitiatingEvent || '', getSeverityValue(sc, lopaMapping),
           sc.lopaData?.cmPfd || '', sc.lopaData?.cmTimeAtRisk || '', sc.lopaData?.cmOccupancy || '',
           iplNoText, iplDescText, iplCredText, totalIplCredit,
@@ -1302,7 +1317,11 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
                 </th>
                 <th rowSpan="2" className="lopa-w-scenario">
                   {isAdvanced ? 'Consequence Description' : (lopaMapping.scenarioLabel || 'Scenario')}
-                  <br /><span style={{ fontSize: '8.5px', fontWeight: 'normal', opacity: 0.85 }}>({findFieldLabel(lopaMapping.scenarioSource)})</span>
+                  <br /><span style={{ fontSize: '8.5px', fontWeight: 'normal', opacity: 0.85 }}>
+                    {['consequencesImmediate', 'bothConsequences', 'consequencesUltimate'].includes(lopaMapping.scenarioSource)
+                      ? '(Immediate & Ultimate Consequences)'
+                      : `(${findFieldLabel(lopaMapping.scenarioSource)})`}
+                  </span>
                   {renderColResizer('scenario')}
                 </th>
                 <th rowSpan="2" className="lopa-w-ie">
@@ -1564,10 +1583,58 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
                             </span>
                           </td>
                           <td rowSpan={sc.consSpanCount}>
-                            <strong style={{ color: '#b91c1c' }}>{sc.badgeCons}</strong> {getScenarioText(sc, lopaMapping)}
+                            {['consequencesImmediate', 'consequencesUltimate', 'bothConsequences'].includes(lopaMapping.scenarioSource) ? (
+                              <div className="lopa-cons-stack">
+                                <div className="lopa-cons-card immediate">
+                                  <div className="lopa-cons-card-head">
+                                    <span className="lopa-cons-tag">⚡ Immediate Consequence</span>
+                                    <span className="lopa-cons-id-pill">{sc.badgeCons}</span>
+                                  </div>
+                                  <div className="lopa-cons-text">{sc.consequencesImmediate || '—'}</div>
+                                </div>
+                                {sc.consequencesUltimate && sc.consequencesUltimate.trim() !== '' && (
+                                  <>
+                                    <div className="lopa-cons-connector">↳ Escalates to</div>
+                                    <div className="lopa-cons-card ultimate">
+                                      <div className="lopa-cons-card-head">
+                                        <span className="lopa-cons-tag">🔥 Ultimate Consequence</span>
+                                      </div>
+                                      <div className="lopa-cons-text">{sc.consequencesUltimate}</div>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="lopa-cons-stack">
+                                <div className="lopa-cons-card immediate">
+                                  <div className="lopa-cons-card-head">
+                                    <span className="lopa-cons-tag">⚡ {findFieldLabel(lopaMapping.scenarioSource)}</span>
+                                    <span className="lopa-cons-id-pill">{sc.badgeCons}</span>
+                                  </div>
+                                  <div className="lopa-cons-text">{getScenarioText(sc, lopaMapping) || '—'}</div>
+                                </div>
+                                {sc.consequencesUltimate && sc.consequencesUltimate.trim() !== '' && !getScenarioText(sc, lopaMapping).includes(sc.consequencesUltimate.trim()) && (
+                                  <>
+                                    <div className="lopa-cons-connector">↳ Escalates to</div>
+                                    <div className="lopa-cons-card ultimate">
+                                      <div className="lopa-cons-card-head">
+                                        <span className="lopa-cons-tag">🔥 Ultimate Consequence</span>
+                                      </div>
+                                      <div className="lopa-cons-text">{sc.consequencesUltimate}</div>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td rowSpan={sc.consSpanCount}>
-                            <strong style={{ color: '#d97706' }}>{sc.badgeCause}</strong> {getInitiatingEventText(sc, lopaMapping)}
+                            <div className="lopa-cons-card ie">
+                              <div className="lopa-cons-card-head">
+                                <span className="lopa-cons-tag">⚙️ Initiating Cause</span>
+                                <span className="lopa-cons-id-pill">{sc.badgeCause}</span>
+                              </div>
+                              <div className="lopa-cons-text">{getInitiatingEventText(sc, lopaMapping) || '—'}</div>
+                            </div>
                           </td>
                           <td rowSpan={sc.consSpanCount}>
                             <input

@@ -468,22 +468,31 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
   // Flatten LOPA recommendations from all LOPA scenarios using shared numbering
   const lopaRecommendations = useMemo(() => {
     const { entries } = buildLopaRecommendationRegistry(lopaScenarios, nodes);
-    return entries.map(({ recNo, scenarioId, recIdx, rec, scenario: sc }) => ({
-      key: `${scenarioId}-lopa-${recIdx}`,
-      recNo,
-      scenarioId,
-      recIdx,
-      nodeId: sc.nodeId,
-      nodeName: sc.nodeId?.description || 'General Node',
-      scenarioText: getScenarioText(sc, lopaMapping),
-      ieText: getInitiatingEventText(sc, lopaMapping),
-      description: rec.description || rec.text || '',
-      credit: rec.credit ?? '',
-      requiredSil: sc.lopaData?.requiredSil || '',
-      residualSil: sc.lopaData?.recommendationRequiredSil || '',
-      remarks: sc.lopaData?.remarks || '',
-      scenarioRaw: sc
-    }));
+    return entries.map(({ recNo, scenarioId, recIdx, rec, scenario: sc }) => {
+      const imm = (sc.consequencesImmediate || '').trim();
+      const ult = (sc.consequencesUltimate || '').trim();
+      const scenarioText = (imm && ult)
+        ? `Immediate: ${imm} | Ultimate: ${ult}`
+        : (imm || ult || getScenarioText(sc, lopaMapping));
+      return {
+        key: `${scenarioId}-lopa-${recIdx}`,
+        recNo,
+        scenarioId,
+        recIdx,
+        nodeId: sc.nodeId,
+        nodeName: sc.nodeId?.description || 'General Node',
+        consequencesImmediate: imm,
+        consequencesUltimate: ult,
+        scenarioText,
+        ieText: getInitiatingEventText(sc, lopaMapping),
+        description: rec.description || rec.text || '',
+        credit: rec.credit ?? '',
+        requiredSil: sc.lopaData?.requiredSil || '',
+        residualSil: sc.lopaData?.recommendationRequiredSil || '',
+        remarks: sc.lopaData?.remarks || '',
+        scenarioRaw: sc
+      };
+    });
   }, [lopaScenarios, nodes, lopaMapping]);
 
   const filteredLopaRecommendations = useMemo(() => {
@@ -1506,7 +1515,26 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
                     <span className="rec-id-badge lopa">{item.recNo}</span>
                   </td>
                   <td className="col-node">{item.nodeName}</td>
-                  <td className="col-cons">{item.scenarioText}</td>
+                  <td className="col-cons">
+                    {item.consequencesImmediate || item.consequencesUltimate ? (
+                      <div className="rec-lopa-cons-stack">
+                        {item.consequencesImmediate && (
+                          <div className="rec-lopa-cons-card immediate">
+                            <span className="rec-lopa-cons-label">⚡ Immediate</span>
+                            <span>{item.consequencesImmediate}</span>
+                          </div>
+                        )}
+                        {item.consequencesUltimate && (
+                          <div className="rec-lopa-cons-card ultimate">
+                            <span className="rec-lopa-cons-label">🔥 Ultimate</span>
+                            <span>{item.consequencesUltimate}</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      item.scenarioText
+                    )}
+                  </td>
                   <td className="col-cause">{item.ieText}</td>
                   <td className="col-rec">
                     <AutoResizeTextarea

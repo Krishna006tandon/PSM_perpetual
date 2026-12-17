@@ -376,3 +376,110 @@
   border-color: #0284c7;
   background: rgba(2, 132, 199, 0.06);
 }
+
+/* Rich Consequence & Initiating Event Cards */
+.lopa-cons-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lopa-cons-card {
+  border-radius: 8px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  line-height: 1.4;
+  transition: transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.lopa-cons-card.immediate {
+  background: linear-gradient(135deg, rgba(224, 242, 254, 0.72) 0%, rgba(240, 249, 255, 0.9) 100%);
+  border-color: #bae6fd;
+  border-left: 3.5px solid #0284c7;
+}
+
+.lopa-cons-card.ultimate {
+  background: linear-gradient(135deg, rgba(255, 237, 213, 0.72) 0%, rgba(255, 247, 237, 0.92) 100%);
+  border-color: #fed7aa;
+  border-left: 3.5px solid #ea580c;
+}
+
+.lopa-cons-card.ie {
+  background: linear-gradient(135deg, rgba(254, 243, 199, 0.6) 0%, rgba(255, 251, 235, 0.88) 100%);
+  border-color: #fde68a;
+  border-left: 3.5px solid #d97706;
+}
+
+[data-theme='dark'] .lopa-cons-card.immediate {
+  background: rgba(2, 132, 199, 0.14);
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+[data-theme='dark'] .lopa-cons-card.ultimate {
+  background: rgba(234, 88, 12, 0.14);
+  border-color: rgba(251, 146, 60, 0.28);
+}
+
+[data-theme='dark'] .lopa-cons-card.ie {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+.lopa-cons-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.lopa-cons-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.45px;
+  text-transform: uppercase;
+}
+
+.lopa-cons-card.immediate .lopa-cons-tag { color: #0369a1; }
+.lopa-cons-card.ultimate .lopa-cons-tag { color: #c2410c; }
+.lopa-cons-card.ie .lopa-cons-tag { color: #b45309; }
+
+[data-theme='dark'] .lopa-cons-card.immediate .lopa-cons-tag { color: #38bdf8; }
+[data-theme='dark'] .lopa-cons-card.ultimate .lopa-cons-tag { color: #fb923c; }
+[data-theme='dark'] .lopa-cons-card.ie .lopa-cons-tag { color: #fbbf24; }
+
+.lopa-cons-id-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(185, 28, 28, 0.1);
+  color: #b91c1c;
+}
+
+.lopa-cons-card.ie .lopa-cons-id-pill {
+  background: rgba(217, 119, 6, 0.15);
+  color: #b45309;
+}
+
+.lopa-cons-text {
+  font-size: var(--lopa-font-size, 12.5px);
+  font-weight: 600;
+  color: var(--text-primary, #0f172a);
+}
+
+.lopa-cons-connector {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #64748b;
+  padding-left: 8px;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+

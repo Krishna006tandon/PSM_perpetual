@@ -1,7 +1,7 @@
 // Universal Utility for managing PHA to LOPA field mappings and dynamic transformations
 
 export const DEFAULT_LOPA_MAPPING = {
-  scenarioSource: 'consequencesImmediate',
+  scenarioSource: 'bothConsequences',
   scenarioLabel: 'Scenario',
   initiatingEventSource: 'causeDescription',
   initiatingEventLabel: 'Initiating Event',

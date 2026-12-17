@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { getApiUrl } from '../utils/apiConfig';
 import './AddNodeModal.css';
+
+const API_BASE = getApiUrl();
 
 const AddScenarioModal = ({ studyId, nodeId, initialDeviationId, initialCauseId, onClose, onSuccess }) => {
   const [deviations, setDeviations] = useState([]);
@@ -18,8 +21,8 @@ const AddScenarioModal = ({ studyId, nodeId, initialDeviationId, initialCauseId,
       try {
         const token = localStorage.getItem('token');
         const [devRes, causeRes] = await Promise.all([
-          fetch(`https://api.perpetualsolutions.co.in/api/deviations/${studyId}`, { headers: { 'Authorization': `Bearer ${token}` } }),
-          fetch(`https://api.perpetualsolutions.co.in/api/causes/${studyId}`, { headers: { 'Authorization': `Bearer ${token}` } })
+          fetch(`${API_BASE}/api/deviations/${studyId}`, { headers: { 'Authorization': `Bearer ${token}` } }),
+          fetch(`${API_BASE}/api/causes/${studyId}`, { headers: { 'Authorization': `Bearer ${token}` } })
         ]);
         
         if (devRes.ok && causeRes.ok) {
@@ -57,7 +60,7 @@ const AddScenarioModal = ({ studyId, nodeId, initialDeviationId, initialCauseId,
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/scenarios/${studyId}`, {
+      const response = await fetch(`${API_BASE}/api/scenarios/${studyId}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -62,9 +62,10 @@ router.put('/:id', async (req, res) => {
   try {
     // For single field updates, the frontend will compute and send 'deviationAuto' 
     // along with the field being updated to ensure it's always accurate in DB.
+    const { _id, __v, createdAt, updatedAt, ...updateFields } = req.body || {};
     const updatedDeviation = await Deviation.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body },
+      { $set: updateFields },
       { new: true, runValidators: true }
     );
     

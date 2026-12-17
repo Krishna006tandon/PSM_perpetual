@@ -102,9 +102,10 @@ router.post('/:id/upload', upload.single('attachment'), async (req, res) => {
 // PUT to update a specific document (auto-save on cell edit)
 router.put('/:id', async (req, res) => {
   try {
+    const { _id, __v, createdAt, updatedAt, ...updateFields } = req.body || {};
     const updatedDoc = await StudyDocument.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body },
+      { $set: updateFields },
       { new: true, runValidators: true }
     );
     

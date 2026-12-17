@@ -65,7 +65,8 @@ async function resolveEffectiveRole(req) {
 
   // Also check explicit studyId inside URL path if router.use ran before param parsing
   if (!studyId && req.path) {
-    const firstSeg = req.path.split('/').filter(Boolean)[0];
+    const segments = req.path.split('/').filter(Boolean);
+    const firstSeg = segments[0];
     if (firstSeg && mongoose.Types.ObjectId.isValid(firstSeg)) {
       const base = req.baseUrl || '';
       if (base.includes('/api/studies') || base.includes('/api/columns') || base.includes('/api/risk-criteria')) {
@@ -74,16 +75,50 @@ async function resolveEffectiveRole(req) {
         const StudyDocument = require('../models/StudyDocument');
         const doc = await StudyDocument.findById(firstSeg).select('studyId').lean();
         studyId = doc?.studyId || firstSeg;
+      } else if (base.includes('/api/nodes')) {
+        const Node = require('../models/Node');
+        const node = await Node.findById(firstSeg).select('studyId').lean();
+        studyId = node?.studyId || firstSeg;
+      } else if (base.includes('/api/deviations')) {
+        const Deviation = require('../models/Deviation');
+        const dev = await Deviation.findById(firstSeg).select('studyId').lean();
+        studyId = dev?.studyId || firstSeg;
+      } else if (base.includes('/api/causes')) {
+        const Cause = require('../models/Cause');
+        const cause = await Cause.findById(firstSeg).select('studyId').lean();
+        studyId = cause?.studyId || firstSeg;
+      } else if (base.includes('/api/teams')) {
+        const tm = await TeamMember.findById(firstSeg).select('studyId').lean();
+        studyId = tm?.studyId || firstSeg;
       } else if (base.includes('/api/bowtie') && req.path.includes('/detail/')) {
-        const detailId = req.path.split('/').filter(Boolean)[1];
+        const detailId = segments[1];
         if (detailId && mongoose.Types.ObjectId.isValid(detailId)) {
           const BowTie = require('../models/BowTie');
           const bt = await BowTie.findById(detailId).select('studyId').lean();
           if (bt?.studyId) studyId = bt.studyId;
         }
       } else if (base.includes('/api/bowtie') && req.path.includes('/study/')) {
-        const stId = req.path.split('/').filter(Boolean)[1];
+        const stId = segments[1];
         if (stId && mongoose.Types.ObjectId.isValid(stId)) studyId = stId;
+      }
+    } else if (firstSeg === 'reorder' && req.body && typeof req.body === 'object') {
+      const base = req.baseUrl || '';
+      const lookupFirstStudyId = async (Model, items) => {
+        const firstId = Array.isArray(items) && items[0] ? (items[0].id || items[0]._id) : null;
+        if (firstId && mongoose.Types.ObjectId.isValid(firstId)) {
+          const doc = await Model.findById(firstId).select('studyId').lean();
+          return doc?.studyId || null;
+        }
+        return null;
+      };
+      if (base.includes('/api/nodes')) {
+        studyId = await lookupFirstStudyId(require('../models/Node'), req.body.nodes);
+      } else if (base.includes('/api/deviations')) {
+        studyId = await lookupFirstStudyId(require('../models/Deviation'), req.body.deviations);
+      } else if (base.includes('/api/causes')) {
+        studyId = await lookupFirstStudyId(require('../models/Cause'), req.body.causes);
+      } else if (base.includes('/api/documents')) {
+        studyId = await lookupFirstStudyId(require('../models/StudyDocument'), req.body.documents);
       }
     }
   }

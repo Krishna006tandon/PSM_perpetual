@@ -5,9 +5,10 @@ import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
 import { sortStudyScenarios, buildStudySafeguardRegistry } from '../utils/recommendationUtils';
+import { getApiUrl } from '../utils/apiConfig';
 import './DynamicRegistry.css';
 
-const API_BASE = (process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in').replace(/\/$/, '');
+const API_BASE = getApiUrl();
 
 const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}) => {
   const [scenarios, setScenarios] = useState([]);
@@ -115,10 +116,22 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
     }
   };
 
+  const sanitizeStringMap = (obj) => {
+    if (!obj || typeof obj !== 'object') return {};
+    const out = {};
+    Object.entries(obj).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) {
+        out[k] = typeof v === 'string' ? v : String(v);
+      }
+    });
+    return out;
+  };
+
   const saveSafeguardById = (scId) => {
     const latest = scenariosRef.current.find(s => s._id === scId);
     if (!latest) return Promise.resolve();
     const token = localStorage.getItem('token');
+    const sanitizeType = (val) => (val === 'P' || val === 'M' ? val : '');
     return fetch(`${API_BASE}/api/scenarios/${scId}`, {
       method: 'PUT',
       headers: {
@@ -127,34 +140,38 @@ const SafeguardRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
       },
       body: JSON.stringify({
         presentProtection: latest.presentProtection || '',
-        safeguardType: latest.safeguardType || '',
-        safeguardData: latest.safeguardData || {}
+        safeguardType: sanitizeType(latest.safeguardType),
+        safeguardData: sanitizeStringMap(latest.safeguardData)
       })
     });
   };
 
   const handleCellChange = (id, field, value, isCustom = false) => {
-    const affectedIds = [];
-    setScenarios(prev => {
-      const targetSc = prev.find(s => s._id === id);
-      const targetSafeGroupId = (!isCustom && ['presentProtection', 'safeguardType'].includes(field) && targetSc?.safeguardGroupId)
-        ? targetSc.safeguardGroupId
-        : null;
-      const next = prev.map(sc => {
-        if (sc._id === id || (targetSafeGroupId && sc.safeguardGroupId === targetSafeGroupId)) {
-          affectedIds.push(sc._id);
-          if (isCustom) {
-            const newData = { ...(sc.safeguardData || {}) };
-            newData[field] = value;
-            return { ...sc, safeguardData: newData };
-          }
-          return { ...sc, [field]: value };
+    const currentList = scenariosRef.current || [];
+    const targetSc = currentList.find(s => s._id === id);
+    const targetSafeGroupId = (!isCustom && ['presentProtection', 'safeguardType'].includes(field) && targetSc?.safeguardGroupId)
+      ? targetSc.safeguardGroupId
+      : null;
+
+    const applyUpdate = (prev) => prev.map(sc => {
+      if (sc._id === id || (targetSafeGroupId && sc.safeguardGroupId === targetSafeGroupId)) {
+        if (isCustom) {
+          const newData = { ...(sc.safeguardData || {}) };
+          newData[field] = value;
+          return { ...sc, safeguardData: newData };
         }
-        return sc;
-      });
-      scenariosRef.current = next;
-      return next;
+        return { ...sc, [field]: value };
+      }
+      return sc;
     });
+
+    const nextList = applyUpdate(currentList);
+    scenariosRef.current = nextList;
+    setScenarios(applyUpdate);
+
+    const affectedIds = nextList
+      .filter(sc => sc._id === id || (targetSafeGroupId && sc.safeguardGroupId === targetSafeGroupId))
+      .map(sc => sc._id);
     const ids = affectedIds.length > 0 ? affectedIds : [id];
     ids.forEach((scId) => markDirty(`safe:${scId}`, () => saveSafeguardById(scId)));
   };

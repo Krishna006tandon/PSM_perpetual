@@ -1,5 +1,7 @@
 .team-container {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -9,6 +11,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   padding: 0 0 16px 0;
 }
 
@@ -112,19 +116,47 @@
   letter-spacing: 0.5px;
 }
 
+.btn-scroll-cols {
+  background-color: var(--bg-paper, #ffffff);
+  color: var(--text-primary, #1a2b3c);
+  border: 1px solid var(--divider, #cbd5e1);
+  padding: 5px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-scroll-cols:hover {
+  background-color: var(--bg-default, #f1f5f9);
+  border-color: var(--primary-main, #004d80);
+}
+
 .team-list {
   background-color: var(--bg-paper, white);
   border-radius: 4px;
   box-shadow: 0 2px 10px rgba(0,0,0,0.05);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: auto;
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  isolation: isolate;
 }
 
 .team-table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
 }
 
 .team-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   background-color: var(--bg-default, #f8fafc);
   color: var(--text-secondary, #64748b);
   font-size: 11px;
@@ -132,6 +164,7 @@
   text-align: left;
   padding: 12px 24px;
   letter-spacing: 1px;
+  white-space: nowrap;
 }
 
 .team-table td {
@@ -140,6 +173,7 @@
   color: var(--text-primary, #1a2b3c);
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .member-email {

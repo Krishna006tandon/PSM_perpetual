@@ -262,9 +262,10 @@ router.get('/:id', async (req, res) => {
 // PUT update study
 router.put('/:id', async (req, res) => {
   try {
+    const { _id, __v, createdAt, updatedAt, ...updateFields } = req.body || {};
     const updatedStudy = await Study.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body, lastAccessed: new Date() },
+      { $set: updateFields, lastAccessed: new Date() },
       { returnDocument: 'after', runValidators: true }
     );
     

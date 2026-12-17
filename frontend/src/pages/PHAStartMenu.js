@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { getApiUrl } from '../utils/apiConfig';
+import { parsePhaImportFile } from '../utils/phaExcelImport';
 import {
   downloadStudyExcelBackup,
   isFullBackupWorkbook,
@@ -136,10 +137,13 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit, isAdmin }) => {
         console.error('Unauthorized: Token expired or invalid');
         if (onLogout) onLogout();
       } else {
-        console.error('Failed to create study');
+        const err = await response.json().catch(() => ({}));
+        console.error('Failed to create study:', err);
+        alert(`Failed to create study: ${err.message || `HTTP ${response.status}`}`);
       }
     } catch (error) {
       console.error('Error creating study:', error);
+      alert('Failed to create study. Please check your connection.');
     }
   };
 
@@ -217,143 +221,146 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit, isAdmin }) => {
         return;
       }
 
-      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
-      console.log("DEBUG: Parsed rows from file:", rows);
+      const parsed = parsePhaImportFile(data, file.name);
+      const validNodeGroups = (parsed.nodeGroups || []).filter(g => Array.isArray(g.scenarios) && g.scenarios.length > 0);
+      if (validNodeGroups.length === 0) {
+        throw new Error('No valid HAZOP rows found in the uploaded file.');
+      }
 
-      // 1. Create a new Study using the file name
-      const fileNameStr = file.name.replace(/\.[^/.]+$/, "");
+      // 1. Create a new Study using extracted metadata or the file name
       const studyRes = await fetch(`${baseUrl}/api/studies`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({
-          studyName: fileNameStr,
+          studyName: parsed.studyMeta?.studyName || file.name.replace(/\.[^/.]+$/, ''),
+          projectName: parsed.studyMeta?.projectName || '',
           studyCoordinator: 'Imported',
-          facility: 'Imported',
-          plantUnit: 'Imported',
+          facility: parsed.studyMeta?.facility || 'Imported',
+          plantUnit: parsed.studyMeta?.plantUnit || 'Imported',
           phaType: 'HAZOP',
           studyStatus: 'Planned'
         })
       });
       
-      if (!studyRes.ok) throw new Error('Failed to create study');
+      if (!studyRes.ok) {
+        const err = await studyRes.json().catch(() => ({}));
+        throw new Error(err.message || 'Failed to create study');
+      }
       const newStudy = await studyRes.json();
-      
-      // 2. Create an initial Node
-      const nodeRes = await fetch(`${baseUrl}/api/nodes/${newStudy._id}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ description: 'Imported Node 1' })
-      });
-      if (!nodeRes.ok) throw new Error('Failed to create node');
-      const newNode = await nodeRes.json();
-      const targetNodeId = newNode._id;
 
-      // 3. Keep track of created deviations and causes in memory to avoid duplicates
-      let localDeviations = [];
-      let localCauses = [];
-      
       let importedCount = 0;
 
-      for (const row of rows) {
-        if (!row['DEVIATION'] && !row['DEVIATION (PARAM)'] && !row['CAUSE'] && !row['CONSEQUENCE (IMMEDIATE)']) {
-          console.log("DEBUG: Skipping empty row", row);
-          continue;
-        }
-        
-        console.log("DEBUG: Importing row", row);
-
-        const param = row['DEVIATION (PARAM)'] || '';
-        const mat = row['DEVIATION (MATERIAL)'] || '';
-        const eq = row['DEVIATION (EQUIPMENT)'] || '';
-        const ins = row['DEVIATION (INSTRUMENT)'] || '';
-        const devAuto = row['DEVIATION'] || '';
-        
-        let devId = null;
-        let existingDev = localDeviations.find(d => 
-          (d.deviationAuto && devAuto && d.deviationAuto === devAuto) ||
-          (d.parameter === param && d.processFlowMaterial === mat && d.locationFrom === eq && d.locationTo === ins)
-        );
-
-        if (existingDev) {
-          devId = existingDev._id;
-        } else if (devAuto || param || mat) {
-          const res = await fetch(`${baseUrl}/api/deviations/${newStudy._id}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ parameter: param, processFlowMaterial: mat, locationFrom: eq, locationTo: ins, deviationAuto: devAuto })
-          });
-          if (res.ok) {
-            const newDev = await res.json();
-            localDeviations.push(newDev);
-            devId = newDev._id;
-          }
-        }
-
-        const causeDesc = row['CAUSE'] || '';
-        let causeId = null;
-        if (causeDesc) {
-          let existingCause = localCauses.find(c => c.description === causeDesc);
-          if (existingCause) {
-            causeId = existingCause._id;
-          } else {
-            const res = await fetch(`${baseUrl}/api/causes/${newStudy._id}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-              body: JSON.stringify({ description: causeDesc })
-            });
-            if (res.ok) {
-              const newCause = await res.json();
-              localCauses.push(newCause);
-              causeId = newCause._id;
-            }
-          }
-        }
-
-        const calcRisk = (sVal, lVal) => {
-          const s = parseInt(sVal) || 0;
-          const l = parseInt(lVal) || 0;
-          return (s && l) ? (s * l) : '';
-        };
-        const inRiskRR = row['INHERENT RISK RR'] || calcRisk(row['INHERENT RISK S'], row['INHERENT RISK L']);
-        const mitRiskRR = row['MITIGATED RISK RR'] || calcRisk(row['MITIGATED RISK S'], row['MITIGATED RISK L']);
-        const resRiskRR = row['RESIDUAL RISK RR'] || calcRisk(row['RESIDUAL RISK S'], row['RESIDUAL RISK L']);
-
-        const scRes = await fetch(`${baseUrl}/api/scenarios/${newStudy._id}`, {
+      for (const group of validNodeGroups) {
+        const nodeRes = await fetch(`${baseUrl}/api/nodes/${newStudy._id}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({
-            nodeId: targetNodeId,
-            ...(devId ? { deviationId: devId } : {}),
-            ...(causeId ? { causeId: causeId } : {}),
-            consequencesImmediate: row['CONSEQUENCE (IMMEDIATE)'] || '',
-            consequencesUltimate: row['CONSEQUENCE (ULTIMATE)'] || '',
-            consequenceCategory: row['CAT'] || '',
-            inherentRiskS: row['INHERENT RISK S'] || '',
-            inherentRiskL: row['INHERENT RISK L'] || '',
-            inherentRiskRR: inRiskRR,
-            presentProtection: row['EXISTING PROTECTION'] || row['EXISTING PROTECTION (SAFEGUARDS)'] || row['PRESENT/PLANNED PROTECTION'] || row['PRESENT / PLANNED PROTECTION'] || '',
-            mitigatedRiskS: row['MITIGATED RISK S'] || '',
-            mitigatedRiskL: row['MITIGATED RISK L'] || '',
-            mitigatedRiskRR: mitRiskRR,
-            additionalProtection: row['ADDITIONAL PROTECTION'] || '',
-            residualRiskS: row['RESIDUAL RISK S'] || '',
-            residualRiskL: row['RESIDUAL RISK L'] || '',
-            residualRiskRR: resRiskRR,
-            remarks: row['REMARKS'] || '',
-            status: row['STATUS'] || 'Open'
-          })
+          body: JSON.stringify({ description: group.nodeName || 'Imported Node 1' })
         });
-        
-        if (!scRes.ok) {
-          const errText = await scRes.text();
-          throw new Error(`Failed to save scenario: ${errText}`);
+        if (!nodeRes.ok) throw new Error('Failed to create node');
+        const newNode = await nodeRes.json();
+        const targetNodeId = newNode._id;
+
+        const devMap = new Map();
+        const causeMap = new Map();
+
+        for (const row of group.scenarios) {
+          let devId = null;
+          const devKey = row.deviationOriginKey
+            ? `${row.deviationOriginKey}::${row.deviation}`
+            : `${row.deviation}::${row.parameter}::${row.processFlowMaterial}::${row.locationFrom}::${row.locationTo}`;
+          if (devMap.has(devKey)) {
+            devId = devMap.get(devKey);
+          } else if (row.deviation || row.parameter || row.processFlowMaterial || row.cause || row.consequencesImmediate) {
+            const res = await fetch(`${baseUrl}/api/deviations/${newStudy._id}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+              body: JSON.stringify({
+                guidewords: row.guidewords || '',
+                parameter: row.parameter || '',
+                processFlowMaterial: row.processFlowMaterial || '',
+                locationFrom: row.locationFrom || '',
+                locationTo: row.locationTo || '',
+                deviationAuto: row.deviation || ''
+              })
+            });
+            if (res.ok) {
+              const newDev = await res.json();
+              devId = newDev._id;
+              devMap.set(devKey, devId);
+            }
+          }
+
+          let causeId = null;
+          const causeKey = `${devId || 'nodev'}::${row.causeOriginKey || ''}::${row.cause}`;
+          if (row.cause) {
+            if (causeMap.has(causeKey)) {
+              causeId = causeMap.get(causeKey);
+            } else {
+              const res = await fetch(`${baseUrl}/api/causes/${newStudy._id}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ description: row.cause })
+              });
+              if (res.ok) {
+                const newCause = await res.json();
+                causeId = newCause._id;
+                causeMap.set(causeKey, causeId);
+              }
+            }
+          }
+
+          const calcRisk = (sVal, lVal) => {
+            const s = parseInt(sVal, 10) || 0;
+            const l = parseInt(lVal, 10) || 0;
+            return (s && l) ? String(s * l) : '';
+          };
+          const inRiskRR = row.inherentRiskRR || calcRisk(row.inherentRiskS, row.inherentRiskL);
+          const mitRiskRR = row.mitigatedRiskRR || calcRisk(row.mitigatedRiskS, row.mitigatedRiskL);
+          const resRiskRR = row.residualRiskRR || calcRisk(row.residualRiskS, row.residualRiskL);
+
+          const scRes = await fetch(`${baseUrl}/api/scenarios/${newStudy._id}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({
+              nodeId: targetNodeId,
+              ...(devId ? { deviationId: devId } : {}),
+              ...(causeId ? { causeId: causeId } : {}),
+              consequenceGroupId: row.consequenceGroupId || '',
+              ...(row.safeguardGroupId ? { safeguardGroupId: row.safeguardGroupId } : {}),
+              ...(row.recommendationGroupId ? { recommendationGroupId: row.recommendationGroupId } : {}),
+              consequencesImmediate: row.consequencesImmediate || '',
+              consequencesUltimate: row.consequencesUltimate || '',
+              consequenceCategory: row.consequenceCategory || '',
+              inherentRiskS: row.inherentRiskS || '',
+              inherentRiskL: row.inherentRiskL || '',
+              inherentRiskRR: inRiskRR,
+              presentProtection: row.presentProtection || '',
+              safeguardType: row.safeguardType || '',
+              mitigatedRiskS: row.mitigatedRiskS || '',
+              mitigatedRiskL: row.mitigatedRiskL || '',
+              mitigatedRiskRR: mitRiskRR,
+              additionalProtection: row.additionalProtection || '',
+              recommendationNo: row.recommendationNo || '',
+              additionalProtectionType: row.additionalProtectionType || '',
+              residualRiskS: row.residualRiskS || '',
+              residualRiskL: row.residualRiskL || '',
+              residualRiskRR: resRiskRR,
+              remarks: row.remarks || '',
+              status: row.status || '',
+              isLopa: Boolean(row.isLopa),
+              isBowtie: Boolean(row.isBowtie)
+            })
+          });
+
+          if (!scRes.ok) {
+            const errText = await scRes.text();
+            throw new Error(`Failed to save scenario: ${errText}`);
+          }
+          importedCount++;
         }
-        importedCount++;
       }
 
-      console.log(`DEBUG: Successfully imported ${importedCount} scenarios`);
-      alert(`File imported successfully! Imported ${importedCount} scenarios. Opening new study...`);
+      alert(`File imported successfully! Imported ${importedCount} scenarios across ${validNodeGroups.length} node(s). Opening new study...`);
       if (onStudyCreated) {
         onStudyCreated(newStudy);
       }
@@ -407,7 +414,7 @@ const PHAStartMenu = ({ onStudyCreated, onLogout, canEdit, isAdmin }) => {
               <input 
                 id="dashboard-file-upload" 
                 type="file" 
-                accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" 
+                accept=".csv, .xls, .xlsx, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" 
                 style={{display: 'none'}} 
                 onChange={handleFileUpload} 
               />

@@ -326,7 +326,7 @@ router.put('/:id', async (req, res) => {
       return res.status(404).json({ message: 'Scenario not found' });
     }
 
-    const { actionComment, ...incomingBody } = req.body || {};
+    const { actionComment, _id, __v, createdAt, updatedAt, ...incomingBody } = req.body || {};
     let updateFields = incomingBody;
 
     if (!editorAllowed && actionOwnerAllowed) {

@@ -220,9 +220,10 @@ router.post('/:studyId', async (req, res) => {
 // PUT to update a specific node (auto-save on cell edit)
 router.put('/:id', async (req, res) => {
   try {
+    const { _id, __v, createdAt, updatedAt, ...updateFields } = req.body || {};
     const updatedNode = await Node.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body },
+      { $set: updateFields },
       { new: true, runValidators: true }
     );
     

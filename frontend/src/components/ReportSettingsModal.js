@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { getApiUrl, safeFetchJson } from '../utils/apiConfig';
 import './ReportSettingsModal.css';
+
+const API_BASE = getApiUrl();
 
 const AutoResizeTextarea = ({ value, onChange, ...props }) => {
   const textareaRef = useRef(null);
@@ -40,7 +43,7 @@ const ReportSettingsModal = ({ study, onClose, onSave }) => {
     const fetchExtraData = async () => {
       try {
         const token = localStorage.getItem('token');
-        const res = await fetch(`${process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in'}/api/studies/${study._id}/full-export-data`, {
+        const res = await fetch(`${API_BASE}/api/studies/${study._id}/full-export-data`, {
           headers: { 'Authorization': `Bearer ${token}` }
         });
         const data = await res.json();
@@ -82,7 +85,7 @@ const ReportSettingsModal = ({ study, onClose, onSave }) => {
       const token = localStorage.getItem('token');
       
       // Save general info and assumptions (part of Study model)
-      await fetch(`${process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in'}/api/studies/${study._id}`, {
+      await safeFetchJson(`${API_BASE}/api/studies/${study._id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({
@@ -94,14 +97,14 @@ const ReportSettingsModal = ({ study, onClose, onSave }) => {
       });
 
       // Save Sessions
-      await fetch(`${process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in'}/api/studies/${study._id}/sessions`, {
+      await safeFetchJson(`${API_BASE}/api/studies/${study._id}/sessions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ sessions })
       });
 
       // Save Revisions
-      await fetch(`${process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in'}/api/studies/${study._id}/revisions`, {
+      await safeFetchJson(`${API_BASE}/api/studies/${study._id}/revisions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ revisions })
@@ -110,7 +113,7 @@ const ReportSettingsModal = ({ study, onClose, onSave }) => {
       onSave();
       onClose();
     } catch (err) {
-      alert('Error saving report settings');
+      alert(`Error saving report settings: ${err.message || 'Unknown error'}`);
     }
   };
 

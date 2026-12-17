@@ -59,9 +59,10 @@ router.post('/:studyId', async (req, res) => {
 // PUT to update a specific cause
 router.put('/:id', async (req, res) => {
   try {
+    const { _id, __v, createdAt, updatedAt, ...updateFields } = req.body || {};
     const updatedCause = await Cause.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body },
+      { $set: updateFields },
       { new: true, runValidators: true }
     );
     

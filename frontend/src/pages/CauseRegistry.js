@@ -4,7 +4,10 @@ import ManageColumnsModal from '../components/ManageColumnsModal';
 import AddCauseModal from '../components/AddCauseModal';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
+import { getApiUrl } from '../utils/apiConfig';
 import './CauseRegistry.css';
+
+const API_BASE = getApiUrl();
 
 const AutoResizeTextarea = ({ value, onChange, onBlur, disabled }) => {
   const textareaRef = useRef(null);
@@ -58,7 +61,7 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
     try {
       const token = localStorage.getItem('token');
       
-      const colRes = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${study._id}/causes`, {
+      const colRes = await fetch(`${API_BASE}/api/columns/${study._id}/causes`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (colRes.ok) {
@@ -66,7 +69,7 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
         setColumns(colData.columns || []);
       }
 
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/causes/${study._id}`, {
+      const response = await fetch(`${API_BASE}/api/causes/${study._id}`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -105,7 +108,7 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
     const item = causesRef.current.find(x => x._id === causeId);
     if (!item) return Promise.resolve();
     const token = localStorage.getItem('token');
-    return fetch(`https://api.perpetualsolutions.co.in/api/causes/${causeId}`, {
+    return fetch(`${API_BASE}/api/causes/${causeId}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -122,21 +125,19 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
   };
 
   const handleCellChange = (id, field, value, isCustom = false) => {
-    setCauses(prev => {
-      const next = prev.map(cause => {
-        if (cause._id === id) {
-          if (isCustom) {
-            const newData = { ...(cause.customData || {}) };
-            newData[field] = value;
-            return { ...cause, customData: newData };
-          }
-          return { ...cause, [field]: value };
+    const applyUpdate = (prev) => prev.map(cause => {
+      if (cause._id === id) {
+        if (isCustom) {
+          const newData = { ...(cause.customData || {}) };
+          newData[field] = value;
+          return { ...cause, customData: newData };
         }
-        return cause;
-      });
-      causesRef.current = next;
-      return next;
+        return { ...cause, [field]: value };
+      }
+      return cause;
     });
+    causesRef.current = applyUpdate(causesRef.current || []);
+    setCauses(applyUpdate);
     markDirty(`cause:${id}`, () => saveCauseById(id));
   };
 
@@ -155,7 +156,7 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
       }
 
       await trackAutoSave(`cause:${id}`, () =>
-        fetch(`https://api.perpetualsolutions.co.in/api/causes/${id}`, {
+        fetch(`${API_BASE}/api/causes/${id}`, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
@@ -204,7 +205,7 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
   const handleDelete = async (id) => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/causes/${id}`, {
+      const response = await fetch(`${API_BASE}/api/causes/${id}`, {
         method: 'DELETE',
         headers: {
           'Authorization': `Bearer ${token}`
@@ -229,7 +230,7 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
       const { _id, createdAt, updatedAt, order, ...copyData } = causeToCopy;
       
       
-      const colRes = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${study._id}/causes`, {
+      const colRes = await fetch(`${API_BASE}/api/columns/${study._id}/causes`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (colRes.ok) {
@@ -237,7 +238,7 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
         setColumns(colData.columns || []);
       }
 
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/causes/${study._id}`, {
+      const response = await fetch(`${API_BASE}/api/causes/${study._id}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -280,7 +281,7 @@ const CauseRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`https://api.perpetualsolutions.co.in/api/causes/reorder`, {
+      await fetch(`${API_BASE}/api/causes/reorder`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',

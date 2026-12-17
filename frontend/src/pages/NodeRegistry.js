@@ -155,21 +155,19 @@ const NodeRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   };
 
   const handleCellChange = (id, field, value, isCustom = false) => {
-    setNodes(prevNodes => {
-      const next = prevNodes.map(node => {
-        if (node._id === id) {
-          if (isCustom) {
-            const newData = { ...(node.customData || {}) };
-            newData[field] = value;
-            return { ...node, customData: newData };
-          }
-          return { ...node, [field]: value };
+    const applyUpdate = (prevNodes) => prevNodes.map(node => {
+      if (node._id === id) {
+        if (isCustom) {
+          const newData = { ...(node.customData || {}) };
+          newData[field] = value;
+          return { ...node, customData: newData };
         }
-        return node;
-      });
-      nodesRef.current = next;
-      return next;
+        return { ...node, [field]: value };
+      }
+      return node;
     });
+    nodesRef.current = applyUpdate(nodesRef.current || []);
+    setNodes(applyUpdate);
     markDirty(`node:${id}`, () => saveNodeById(id));
   };
 

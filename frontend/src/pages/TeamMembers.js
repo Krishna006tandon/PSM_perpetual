@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import AddMemberModal from '../components/AddMemberModal';
 import AttendanceSheet from '../components/AttendanceSheet';
@@ -31,6 +31,13 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
   const [statusBanner, setStatusBanner] = useState(null);
   const [sendingCredentialsId, setSendingCredentialsId] = useState(null);
 
+  const membersRef = useRef([]);
+  const teamListRef = useRef(null);
+
+  useEffect(() => {
+    membersRef.current = members;
+  }, [members]);
+
   useEffect(() => {
     if (study?.meetingDates) {
       setMeetingDates(study.meetingDates);
@@ -47,6 +54,7 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
       });
       if (response.ok) {
         const data = await response.json();
+        membersRef.current = data;
         setMembers(data);
       }
     } catch (error) {
@@ -133,6 +141,11 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
   };
 
   const handleRoleChange = async (memberId, newRole) => {
+    const previousMembers = membersRef.current || [];
+    const nextMembers = previousMembers.map(m => m._id === memberId ? { ...m, role: newRole } : m);
+    membersRef.current = nextMembers;
+    setMembers(nextMembers);
+
     try {
       const token = localStorage.getItem('token');
       const response = await fetch(`${API_BASE}/api/teams/${memberId}`, {
@@ -143,29 +156,41 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
         },
         body: JSON.stringify({ role: newRole })
       });
-      if (response.ok) {
-        setMembers(prev => prev.map(m => m._id === memberId ? { ...m, role: newRole } : m));
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        membersRef.current = previousMembers;
+        setMembers(previousMembers);
+        setStatusBanner({
+          type: 'warning',
+          text: err.message || 'Failed to save role update.'
+        });
       }
     } catch (error) {
       console.error('Failed to update role:', error);
+      membersRef.current = previousMembers;
+      setMembers(previousMembers);
+      setStatusBanner({
+        type: 'warning',
+        text: 'Failed to save role update. Please check your connection.'
+      });
     }
   };
 
   const handleAttendanceChange = async (memberId, date, present) => {
+    const previousMembers = membersRef.current || [];
+    const member = previousMembers.find(m => m._id === memberId);
+    if (!member) return;
+    const updatedAttendance = { ...(member.attendanceDates || {}), [date]: present };
+
+    const nextMembers = previousMembers.map(m =>
+      m._id === memberId ? { ...m, attendanceDates: updatedAttendance } : m
+    );
+    membersRef.current = nextMembers;
+    setMembers(nextMembers);
+
     try {
       const token = localStorage.getItem('token');
-      // Optimistic update
-      setMembers(prev => prev.map(m => {
-        if (m._id === memberId) {
-          return { ...m, attendanceDates: { ...m.attendanceDates, [date]: present } };
-        }
-        return m;
-      }));
-      
-      const member = members.find(m => m._id === memberId);
-      const updatedAttendance = { ...member.attendanceDates, [date]: present };
-      
-      await fetch(`${API_BASE}/api/teams/${memberId}`, {
+      const response = await fetch(`${API_BASE}/api/teams/${memberId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -173,8 +198,23 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
         },
         body: JSON.stringify({ attendanceDates: updatedAttendance })
       });
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        membersRef.current = previousMembers;
+        setMembers(previousMembers);
+        setStatusBanner({
+          type: 'warning',
+          text: err.message || 'Failed to save attendance update.'
+        });
+      }
     } catch (error) {
       console.error('Failed to update attendance:', error);
+      membersRef.current = previousMembers;
+      setMembers(previousMembers);
+      setStatusBanner({
+        type: 'warning',
+        text: 'Failed to save attendance update. Please check your connection.'
+      });
     }
   };
 
@@ -184,13 +224,14 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
       alert("Date already exists!");
       return;
     }
+    const previousDates = meetingDates;
     const newDates = [...meetingDates, dateInput];
     setMeetingDates(newDates);
     setShowAddDateModal(false);
     
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`https://api.perpetualsolutions.co.in/api/studies/${study._id}`, {
+      const res = await fetch(`${API_BASE}/api/studies/${study._id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -198,12 +239,26 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
         },
         body: JSON.stringify({ meetingDates: newDates })
       });
-      if (res.ok && onUpdate) {
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setMeetingDates(previousDates);
+        setStatusBanner({
+          type: 'warning',
+          text: err.message || 'Failed to save meeting date.'
+        });
+        return;
+      }
+      if (onUpdate) {
         const updatedStudy = await res.json();
         onUpdate(updatedStudy);
       }
     } catch (err) {
       console.error('Failed to add date:', err);
+      setMeetingDates(previousDates);
+      setStatusBanner({
+        type: 'warning',
+        text: 'Failed to save meeting date. Please check your connection.'
+      });
     }
   };
 
@@ -250,7 +305,7 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
       if (updatedMomData) {
         studyPayload.momData = updatedMomData;
       }
-      const res = await fetch(`https://api.perpetualsolutions.co.in/api/studies/${study._id}`, {
+      const res = await fetch(`${API_BASE}/api/studies/${study._id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -291,7 +346,7 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
 
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`https://api.perpetualsolutions.co.in/api/studies/${study._id}`, {
+      const res = await fetch(`${API_BASE}/api/studies/${study._id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -348,7 +403,29 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
             <h2>TEAM MEMBERS</h2>
             <span className="team-count-badge">{members.length}</span>
           </div>
-          <div style={{display: 'flex', gap: '10px'}}>
+          <div style={{display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap'}}>
+            <div style={{display: 'inline-flex', alignItems: 'center', gap: '3px'}}>
+              <button
+                type="button"
+                className="btn-scroll-cols"
+                onClick={() => {
+                  if (teamListRef.current) teamListRef.current.scrollBy({ left: -350, behavior: 'smooth' });
+                }}
+                title="Scroll columns left"
+              >
+                ◀
+              </button>
+              <button
+                type="button"
+                className="btn-scroll-cols"
+                onClick={() => {
+                  if (teamListRef.current) teamListRef.current.scrollBy({ left: 350, behavior: 'smooth' });
+                }}
+                title="Scroll columns right"
+              >
+                ▶
+              </button>
+            </div>
             {canEdit && <button className="btn-add-member" style={{backgroundColor: '#10b981'}} onClick={() => {
               setDateInput(new Date().toISOString().split('T')[0]);
               setShowAddDateModal(true);
@@ -447,7 +524,7 @@ const TeamMembers = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, o
         )}
 
         {!loading && members.length > 0 && (
-          <div className="team-list">
+          <div className="team-list" ref={teamListRef}>
             <table className="team-table">
               <thead>
                 <tr>

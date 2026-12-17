@@ -80,7 +80,7 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
       const token = localStorage.getItem('token');
       
       // Fetch Custom Columns
-      const colRes = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${study._id}/recommendations`, {
+      const colRes = await fetch(`${API_BASE}/api/columns/${study._id}/recommendations`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (colRes.ok) {
@@ -89,7 +89,7 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
       }
 
       // Fetch Scenarios (filtered for recommendations for high performance & reliability)
-      const scRes = await fetch(`https://api.perpetualsolutions.co.in/api/scenarios/${study._id}?hasRecommendations=true`, {
+      const scRes = await fetch(`${API_BASE}/api/scenarios/${study._id}?hasRecommendations=true`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (scRes.ok) {
@@ -98,7 +98,7 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
       }
 
       // Fetch Team Members
-      const teamRes = await fetch(`https://api.perpetualsolutions.co.in/api/teams/${study._id}`, {
+      const teamRes = await fetch(`${API_BASE}/api/teams/${study._id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (teamRes.ok) {
@@ -107,7 +107,7 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
       }
 
       // Fetch Nodes
-      const nodeRes = await fetch(`https://api.perpetualsolutions.co.in/api/nodes/${study._id}`, {
+      const nodeRes = await fetch(`${API_BASE}/api/nodes/${study._id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (nodeRes.ok) {
@@ -116,25 +116,25 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
       }
 
       // Fetch Deviations
-      const devRes = await fetch(`https://api.perpetualsolutions.co.in/api/deviations/${study._id}`, {
+      const devRes = await fetch(`${API_BASE}/api/deviations/${study._id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (devRes.ok) setDeviations(await devRes.json());
 
       // Fetch Causes
-      const causeRes = await fetch(`https://api.perpetualsolutions.co.in/api/causes/${study._id}`, {
+      const causeRes = await fetch(`${API_BASE}/api/causes/${study._id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (causeRes.ok) setCauses(await causeRes.json());
 
       // Fetch Documents
-      const docRes = await fetch(`https://api.perpetualsolutions.co.in/api/documents/${study._id}`, {
+      const docRes = await fetch(`${API_BASE}/api/documents/${study._id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (docRes.ok) setDocuments(await docRes.json());
 
       // Fetch Studies
-      const studyRes = await fetch(`https://api.perpetualsolutions.co.in/api/studies/recent`, {
+      const studyRes = await fetch(`${API_BASE}/api/studies/recent`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (studyRes.ok) setAllStudies(await studyRes.json());
@@ -214,13 +214,23 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
     );
   };
 
+  const sanitizeStringMap = (obj) => {
+    if (!obj || typeof obj !== 'object') return {};
+    const out = {};
+    Object.entries(obj).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) {
+        out[k] = typeof v === 'string' ? v : String(v);
+      }
+    });
+    return out;
+  };
+
   const saveRecScenarioById = (scId, fallbackScenario = null) => {
     const latest = scenariosRef.current.find(s => s._id === scId) || fallbackScenario;
     if (!latest) return Promise.resolve();
     const token = localStorage.getItem('token');
-    const apiUrl = process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in';
     const sanitizeType = (val) => (val === 'P' || val === 'M' ? val : '');
-    return fetch(`${apiUrl}/api/scenarios/${scId}`, {
+    return fetch(`${API_BASE}/api/scenarios/${scId}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -239,7 +249,7 @@ const RecommendationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme 
         residualRiskL: latest.residualRiskL || '',
         residualRiskRR: latest.residualRiskRR || '',
         remarks: latest.remarks || '',
-        recommendationData: latest.recommendationData || {}
+        recommendationData: sanitizeStringMap(latest.recommendationData)
       })
     });
   };

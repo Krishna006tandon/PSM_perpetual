@@ -46,6 +46,7 @@ const ManualSaveButton = ({
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
       <button
         type="button"
+        onMouseDown={(e) => e.preventDefault()}
         onClick={onSave}
         disabled={isSaving}
         title={titleText}

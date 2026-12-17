@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
+import { getApiUrl } from '../utils/apiConfig';
 import './AddNodeModal.css'; // Reusing standard modal styles
+
+const API_BASE = getApiUrl();
 
 const AddDeviationModal = ({ studyId, onClose, onSuccess }) => {
   const [formData, setFormData] = useState({
@@ -24,7 +27,7 @@ const AddDeviationModal = ({ studyId, onClose, onSuccess }) => {
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/deviations/${studyId}`, {
+      const response = await fetch(`${API_BASE}/api/deviations/${studyId}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

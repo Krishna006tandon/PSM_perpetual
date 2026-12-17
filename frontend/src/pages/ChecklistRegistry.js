@@ -4,9 +4,10 @@ import ManageColumnsModal from '../components/ManageColumnsModal';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
+import { getApiUrl } from '../utils/apiConfig';
 import './DynamicRegistry.css';
 
-const API_BASE = (process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in').replace(/\/$/, '');
+const API_BASE = getApiUrl();
 
 const ChecklistRegistry = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, onUpdate }) => {
   const [items, setItems] = useState([]);
@@ -175,21 +176,19 @@ const ChecklistRegistry = ({ study, onBack, onNavigate, theme, toggleTheme, canE
   };
 
   const handleCellChange = (id, field, value) => {
-    setItems(prev => {
-      const next = prev.map(item => {
-        if (item._id === id) {
-          if (field === 'quickNotes') {
-            return { ...item, quickNotes: value };
-          }
-          const newCustom = { ...(item.customData || item.checklistData || {}) };
-          newCustom[field] = value;
-          return { ...item, customData: newCustom, checklistData: newCustom };
+    const applyUpdate = (prev) => prev.map(item => {
+      if (item._id === id) {
+        if (field === 'quickNotes') {
+          return { ...item, quickNotes: value };
         }
-        return item;
-      });
-      itemsRef.current = next;
-      return next;
+        const newCustom = { ...(item.customData || item.checklistData || {}) };
+        newCustom[field] = value;
+        return { ...item, customData: newCustom, checklistData: newCustom };
+      }
+      return item;
     });
+    itemsRef.current = applyUpdate(itemsRef.current || []);
+    setItems(applyUpdate);
     if (canEdit) {
       markDirty(`chk:${id}`, () => saveChecklistItemById(id));
     }

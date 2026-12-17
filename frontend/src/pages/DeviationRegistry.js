@@ -4,7 +4,10 @@ import ManageColumnsModal from '../components/ManageColumnsModal';
 import AddDeviationModal from '../components/AddDeviationModal';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
+import { getApiUrl } from '../utils/apiConfig';
 import './DeviationRegistry.css';
+
+const API_BASE = getApiUrl();
 
 const AutoResizeTextarea = ({ value, onChange, onBlur, disabled }) => {
   const textareaRef = useRef(null);
@@ -58,7 +61,7 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
     try {
       const token = localStorage.getItem('token');
       
-      const colRes = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${study._id}/deviations`, {
+      const colRes = await fetch(`${API_BASE}/api/columns/${study._id}/deviations`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (colRes.ok) {
@@ -66,7 +69,7 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
         setColumns(colData.columns || []);
       }
 
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/deviations/${study._id}`, {
+      const response = await fetch(`${API_BASE}/api/deviations/${study._id}`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -107,7 +110,7 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
     const item = deviationsRef.current.find(x => x._id === devId);
     if (!item) return Promise.resolve();
     const token = localStorage.getItem('token');
-    return fetch(`https://api.perpetualsolutions.co.in/api/deviations/${devId}`, {
+    return fetch(`${API_BASE}/api/deviations/${devId}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -126,21 +129,19 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
   };
 
   const handleCellChange = (id, field, value, isCustom = false) => {
-    setDeviations(prev => {
-      const next = prev.map(dev => {
-        if (dev._id === id) {
-          if (isCustom) {
-            const newData = { ...(dev.customData || {}) };
-            newData[field] = value;
-            return { ...dev, customData: newData };
-          }
-          return { ...dev, [field]: value };
+    const applyUpdate = (prev) => prev.map(dev => {
+      if (dev._id === id) {
+        if (isCustom) {
+          const newData = { ...(dev.customData || {}) };
+          newData[field] = value;
+          return { ...dev, customData: newData };
         }
-        return dev;
-      });
-      deviationsRef.current = next;
-      return next;
+        return { ...dev, [field]: value };
+      }
+      return dev;
     });
+    deviationsRef.current = applyUpdate(deviationsRef.current || []);
+    setDeviations(applyUpdate);
     markDirty(`dev:${id}`, () => saveDeviationById(id));
   };
 
@@ -159,7 +160,7 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
       }
 
       await trackAutoSave(`dev:${id}`, () =>
-        fetch(`https://api.perpetualsolutions.co.in/api/deviations/${id}`, {
+        fetch(`${API_BASE}/api/deviations/${id}`, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
@@ -208,7 +209,7 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
   const handleDelete = async (id) => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/deviations/${id}`, {
+      const response = await fetch(`${API_BASE}/api/deviations/${id}`, {
         method: 'DELETE',
         headers: {
           'Authorization': `Bearer ${token}`
@@ -233,7 +234,7 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
       const { _id, createdAt, updatedAt, order, ...copyData } = devToCopy;
       
       
-      const colRes = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${study._id}/deviations`, {
+      const colRes = await fetch(`${API_BASE}/api/columns/${study._id}/deviations`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (colRes.ok) {
@@ -241,7 +242,7 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
         setColumns(colData.columns || []);
       }
 
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/deviations/${study._id}`, {
+      const response = await fetch(`${API_BASE}/api/deviations/${study._id}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -284,7 +285,7 @@ const DeviationRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`https://api.perpetualsolutions.co.in/api/deviations/reorder`, {
+      await fetch(`${API_BASE}/api/deviations/reorder`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',

@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import AutoResizeTextarea from './AutoResizeTextarea';
+import { getApiUrl } from '../utils/apiConfig';
 import './NodeEquipmentManager.css';
+
+const API_BASE = getApiUrl();
 
 const NodeEquipmentManager = ({ studyId, node, onClose, onSave }) => {
   const [equipments, setEquipments] = useState([]);
@@ -53,7 +56,7 @@ const NodeEquipmentManager = ({ studyId, node, onClose, onSave }) => {
   const handleSave = async () => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/nodes/${node._id}`, {
+      const response = await fetch(`${API_BASE}/api/nodes/${node._id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -64,9 +67,13 @@ const NodeEquipmentManager = ({ studyId, node, onClose, onSave }) => {
       if (response.ok) {
         onSave();
         onClose();
+      } else {
+        const err = await response.json().catch(() => ({}));
+        alert(`Failed to save equipments: ${err.message || `HTTP ${response.status}`}`);
       }
     } catch (error) {
       console.error('Failed to save equipments:', error);
+      alert('Failed to save equipments. Please check your connection.');
     }
   };
 

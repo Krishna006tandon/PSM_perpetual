@@ -2,13 +2,14 @@ import React, { useState, useEffect } from 'react';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import StudyLayout from '../components/StudyLayout';
 import ImportRiskCriteriaModal from '../components/ImportRiskCriteriaModal';
+import { getApiUrl } from '../utils/apiConfig';
 import './RiskRegistry.css';
 
 const RiskRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}) => {
   const [criteria, setCriteria] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-  const API_URL = process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in';
+  const API_URL = getApiUrl();
 
   useEffect(() => {
     fetchCriteria();
@@ -41,9 +42,13 @@ const RiskRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       });
       if (res.ok) {
         alert('Risk Criteria saved successfully');
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(`Failed to save Risk Criteria: ${err.message || `HTTP ${res.status}`}`);
       }
     } catch (err) {
       console.error('Error saving risk criteria:', err);
+      alert('Failed to save Risk Criteria. Please check your connection.');
     }
   };
 

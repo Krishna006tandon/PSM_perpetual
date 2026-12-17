@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import StudyLayout from '../components/StudyLayout';
 import AutoResizeTextarea from '../components/AutoResizeTextarea';
+import { getApiUrl } from '../utils/apiConfig';
 import './NodeRegistry.css'; // Reuse table styles
+
+const API_BASE = getApiUrl();
 
 const EquipmentRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}) => {
   const [nodes, setNodes] = useState([]);
@@ -12,7 +15,7 @@ const EquipmentRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
   const fetchNodes = async () => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/nodes/${study._id}`, {
+      const response = await fetch(`${API_BASE}/api/nodes/${study._id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (response.ok) {
@@ -82,7 +85,7 @@ const EquipmentRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
     if (!selectedNodeId) return;
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/nodes/${selectedNodeId}`, {
+      const response = await fetch(`${API_BASE}/api/nodes/${selectedNodeId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -94,9 +97,13 @@ const EquipmentRegistry = ({ study, onBack, onNavigate, theme, toggleTheme , can
         // Silently update the nodes array to reflect new data
         const updatedNode = await response.json();
         setNodes(prev => prev.map(n => n._id === selectedNodeId ? updatedNode : n));
+      } else {
+        const err = await response.json().catch(() => ({}));
+        alert(`Failed to save equipments: ${err.message || `HTTP ${response.status}`}`);
       }
     } catch (error) {
       console.error('Failed to save equipments:', error);
+      alert('Error saving equipments. Please check your connection.');
     }
   };
 

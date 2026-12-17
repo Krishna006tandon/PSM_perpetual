@@ -154,12 +154,23 @@ const ActionTrackingRegistry = ({
     const latest = scenariosRef.current.find(s => s._id === scId);
     if (!latest) return;
     const token = localStorage.getItem('token');
+    const sanitizeStringMap = (obj) => {
+      if (!obj || typeof obj !== 'object') return {};
+      const out = {};
+      Object.entries(obj).forEach(([k, v]) => {
+        if (v !== undefined && v !== null) {
+          out[k] = typeof v === 'string' ? v : String(v);
+        }
+      });
+      return out;
+    };
+
     const bodyPayload = canEditFull
       ? {
           additionalProtection: latest.additionalProtection || '',
           status: latest.status || '',
           remarks: latest.remarks || '',
-          actionTrackingData: latest.actionTrackingData || {}
+          actionTrackingData: sanitizeStringMap(latest.actionTrackingData)
         }
       : {
           status: latest.status || '',
@@ -178,24 +189,23 @@ const ActionTrackingRegistry = ({
       const updated = await res.json();
       mergeUpdatedScenario(updated);
     }
+    return res;
   };
 
   const handleCellChange = (id, field, value, isCustom = false) => {
-    setScenarios(prev => {
-      const next = prev.map(sc => {
-        if (sc._id === id) {
-          if (isCustom) {
-            const newData = { ...(sc.actionTrackingData || {}) };
-            newData[field] = value;
-            return { ...sc, actionTrackingData: newData };
-          }
-          return { ...sc, [field]: value };
+    const applyUpdate = (prev) => prev.map(sc => {
+      if (sc._id === id) {
+        if (isCustom) {
+          const newData = { ...(sc.actionTrackingData || {}) };
+          newData[field] = value;
+          return { ...sc, actionTrackingData: newData };
         }
-        return sc;
-      });
-      scenariosRef.current = next;
-      return next;
+        return { ...sc, [field]: value };
+      }
+      return sc;
     });
+    scenariosRef.current = applyUpdate(scenariosRef.current || []);
+    setScenarios(applyUpdate);
     markDirty(`action:${id}`, () => saveActionScenarioById(id));
   };
 

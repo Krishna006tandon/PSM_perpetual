@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import './StudyOverview.css';
 import StudyLayout from '../components/StudyLayout';
 import { sortNodes, sortStudyScenarios } from '../utils/recommendationUtils';
+import { getApiUrl } from '../utils/apiConfig';
 
 const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, onUpdate }) => {
   const [isEditing, setIsEditing] = useState(false);
@@ -15,7 +16,7 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit,
   });
   const [loadingStats, setLoadingStats] = useState(true);
 
-  const apiUrl = process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in';
+  const apiUrl = getApiUrl();
 
   const fetchStudyStats = async () => {
     if (!study?._id) return;
@@ -138,8 +139,9 @@ const StudyOverview = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit,
           onUpdate(updatedStudy);
         }
       } else {
-        console.error('Failed to update study');
-        alert('Failed to save changes.');
+        const err = await response.json().catch(() => ({}));
+        console.error('Failed to update study:', err);
+        alert(`Failed to save changes: ${err.message || `HTTP ${response.status}`}`);
       }
     } catch (error) {
       console.error('Error saving study:', error);

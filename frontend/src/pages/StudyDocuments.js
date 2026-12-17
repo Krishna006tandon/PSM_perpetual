@@ -5,7 +5,10 @@ import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import AddDocumentModal from '../components/AddDocumentModal';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
+import { getApiUrl } from '../utils/apiConfig';
 import './StudyDocuments.css';
+
+const API_BASE = getApiUrl();
 
 const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}) => {
   const [documents, setDocuments] = useState([]);
@@ -35,7 +38,7 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
     try {
       const token = localStorage.getItem('token');
       
-      const colRes = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${study._id}/documents`, {
+      const colRes = await fetch(`${API_BASE}/api/columns/${study._id}/documents`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (colRes.ok) {
@@ -43,7 +46,7 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
         setColumns(colData.columns || []);
       }
 
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/documents/${study._id}`, {
+      const response = await fetch(`${API_BASE}/api/documents/${study._id}`, {
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -72,7 +75,7 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
     const item = documentsRef.current.find(x => x._id === docId);
     if (!item) return Promise.resolve();
     const token = localStorage.getItem('token');
-    return fetch(`https://api.perpetualsolutions.co.in/api/documents/${docId}`, {
+    return fetch(`${API_BASE}/api/documents/${docId}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -90,21 +93,19 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
   };
 
   const handleCellChange = (id, field, value, isCustom = false) => {
-    setDocuments(prev => {
-      const next = prev.map(doc => {
-        if (doc._id === id) {
-          if (isCustom) {
-            const newData = { ...(doc.customData || {}) };
-            newData[field] = value;
-            return { ...doc, customData: newData };
-          }
-          return { ...doc, [field]: value };
+    const applyUpdate = (prev) => prev.map(doc => {
+      if (doc._id === id) {
+        if (isCustom) {
+          const newData = { ...(doc.customData || {}) };
+          newData[field] = value;
+          return { ...doc, customData: newData };
         }
-        return doc;
-      });
-      documentsRef.current = next;
-      return next;
+        return { ...doc, [field]: value };
+      }
+      return doc;
     });
+    documentsRef.current = applyUpdate(documentsRef.current || []);
+    setDocuments(applyUpdate);
     markDirty(`doc:${id}`, () => saveDocumentById(id));
   };
 
@@ -123,7 +124,7 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
       }
 
       await trackAutoSave(`doc:${id}`, () =>
-        fetch(`https://api.perpetualsolutions.co.in/api/documents/${id}`, {
+        fetch(`${API_BASE}/api/documents/${id}`, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
@@ -170,7 +171,7 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
   const handleDelete = async (id) => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/documents/${id}`, {
+      const response = await fetch(`${API_BASE}/api/documents/${id}`, {
         method: 'DELETE',
         headers: {
           'Authorization': `Bearer ${token}`
@@ -195,7 +196,7 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
       const { _id, createdAt, updatedAt, order, ...copyData } = docToCopy;
       
       
-      const colRes = await fetch(`https://api.perpetualsolutions.co.in/api/columns/${study._id}/documents`, {
+      const colRes = await fetch(`${API_BASE}/api/columns/${study._id}/documents`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (colRes.ok) {
@@ -203,7 +204,7 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
         setColumns(colData.columns || []);
       }
 
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/documents/${study._id}`, {
+      const response = await fetch(`${API_BASE}/api/documents/${study._id}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -249,7 +250,7 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
     // Sync with backend
     try {
       const token = localStorage.getItem('token');
-      await fetch(`https://api.perpetualsolutions.co.in/api/documents/reorder`, {
+      await fetch(`${API_BASE}/api/documents/reorder`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -300,7 +301,7 @@ const StudyDocuments = ({ study, onBack, onNavigate, theme, toggleTheme , canEdi
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/documents/${id}/upload`, {
+      const response = await fetch(`${API_BASE}/api/documents/${id}/upload`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`

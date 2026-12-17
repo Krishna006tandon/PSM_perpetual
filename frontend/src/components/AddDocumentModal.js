@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
+import { getApiUrl } from '../utils/apiConfig';
 import './AddDocumentModal.css';
+
+const API_BASE = getApiUrl();
 
 const AddDocumentModal = ({ studyId, onClose, onSuccess }) => {
   const [formData, setFormData] = useState({
@@ -22,7 +25,7 @@ const AddDocumentModal = ({ studyId, onClose, onSuccess }) => {
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`https://api.perpetualsolutions.co.in/api/documents/${studyId}`, {
+      const response = await fetch(`${API_BASE}/api/documents/${studyId}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

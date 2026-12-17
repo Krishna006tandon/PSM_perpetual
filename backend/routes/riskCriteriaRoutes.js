@@ -94,9 +94,10 @@ router.get('/:studyId', async (req, res) => {
 // PUT to update risk criteria
 router.put('/:studyId', async (req, res) => {
   try {
+    const { _id, __v, createdAt, updatedAt, studyId: _bodyStudyId, ...updateFields } = req.body || {};
     const updated = await RiskCriteria.findOneAndUpdate(
       { studyId: req.params.studyId },
-      { $set: req.body },
+      { $set: updateFields },
       { new: true, upsert: true, runValidators: true }
     );
     res.json(updated);

@@ -116,7 +116,7 @@ router.use('/:studyId', checkStudyAccess);
 // GET all team members for a specific study
 router.get('/:studyId', async (req, res) => {
   try {
-    const members = await TeamMember.find({ companyCode: req.user.companyCode, studyId: req.params.studyId }).sort({ createdAt: 1 });
+    const members = await TeamMember.find({ studyId: req.params.studyId }).sort({ createdAt: 1 });
     res.json(members);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -326,23 +326,23 @@ router.post('/:id/send-credentials', async (req, res) => {
 // PUT update a team member
 router.put('/:id', async (req, res) => {
   try {
-    const updatedMember = await TeamMember.findOneAndUpdate(
-      { _id: req.params.id, companyCode: req.user.companyCode },
-      { $set: req.body },
+    const { _id, __v, createdAt, updatedAt, studyId: _bodyStudyId, companyCode: _bodyCompanyCode, ...updateFields } = req.body || {};
+    const updatedMember = await TeamMember.findByIdAndUpdate(
+      req.params.id,
+      { $set: updateFields },
       { new: true }
     );
     if (!updatedMember) return res.status(404).json({ message: 'Team member not found' });
     
     // If role was updated, also try to update the user account's role (preserve Admin / SuperAdmin)
-    if (req.body.role) {
+    if (updateFields.role) {
       const cleanEmail = String(updatedMember.email || '').trim();
       await User.findOneAndUpdate(
         {
           email: { $regex: new RegExp(`^${escapeRegex(cleanEmail)}$`, 'i') },
-          companyCode: req.user.companyCode,
           role: { $nin: ['Admin', 'SuperAdmin'] }
         },
-        { $set: { role: req.body.role } }
+        { $set: { role: updateFields.role } }
       );
     }
     
@@ -355,8 +355,8 @@ router.put('/:id', async (req, res) => {
 // DELETE a team member
 router.delete('/:id', async (req, res) => {
   try {
-    const { reason } = req.body; // Expecting reason in the request body
-    const member = await TeamMember.findOneAndDelete({ _id: req.params.id, companyCode: req.user.companyCode });
+    const { reason } = req.body || {}; // Expecting reason in the request body
+    const member = await TeamMember.findByIdAndDelete(req.params.id);
     if (!member) return res.status(404).json({ message: 'Team member not found' });
 
     // Send email with the deletion reason

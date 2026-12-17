@@ -9,11 +9,12 @@ import { sortNodes, sortStudyScenarios, buildStudyRecommendationRegistry, buildS
 import { exportRecommendationsOnlyPDF } from '../utils/recommendationReportUtils';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
+import { getApiUrl } from '../utils/apiConfig';
+import { parsePhaImportFile } from '../utils/phaExcelImport';
 
-import * as XLSX from 'xlsx';
 import './PHAWorksheet.css';
 
-const API_BASE = (process.env.REACT_APP_API_URL || 'https://api.perpetualsolutions.co.in').replace(/\/$/, '');
+const API_BASE = getApiUrl();
 
 export const DEFAULT_PHA_DEVIATIONS = [
   { num: 1, text: 'No/Less Flow' },
@@ -1236,6 +1237,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           };
         });
 
+        scenariosRef.current = data;
         setScenarios(data);
 
         const targetScenarioId = localStorage.getItem('targetScenarioId');
@@ -1261,7 +1263,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
   // Insert a newly saved scenario into local state directly without re-fetching all rows
   const insertScenarioLocally = (newScenario, insertAfterId = null, insertBeforeId = null) => {
     if (!newScenario) return;
-    setScenarios(prev => {
+    const applyInsert = (prev) => {
       if (prev.some(s => s._id === newScenario._id)) {
         return prev.map(s => s._id === newScenario._id ? newScenario : s);
       }
@@ -1294,7 +1296,9 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
         }
       }
       return [...nextList, newScenario];
-    });
+    };
+    scenariosRef.current = applyInsert(scenariosRef.current || []);
+    setScenarios(applyInsert);
   };
 
   const getRiskColor = (sVal, lVal) => {
@@ -3311,145 +3315,167 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
     setLoading(true);
     try {
       const data = await file.arrayBuffer();
-      const workbook = XLSX.read(data, { type: 'array' });
-      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
-
-      const token = localStorage.getItem('token');
-      
-      let targetNodeId = selectedNodeId;
-      if (importMode === 'new') {
-        if (!newNodeName.trim()) {
-          alert("Please enter a name for the new node.");
-          setLoading(false);
-          return;
-        }
-        const res = await fetch(`${API_BASE}/api/nodes/${study._id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ description: newNodeName })
-        });
-        if (res.ok) {
-          const newNode = await res.json();
-          targetNodeId = newNode._id;
-        } else {
-          throw new Error('Failed to create new node');
-        }
-      } else if (importMode === 'overwrite' && targetNodeId) {
-        // Delete existing scenarios for the selected node
-        const scenariosToDelete = scenarios.filter(s => (s.nodeId?._id === targetNodeId) || (s.nodeId === targetNodeId));
-        for (const s of scenariosToDelete) {
-          await fetch(`${API_BASE}/api/scenarios/${s._id}`, {
-            method: 'DELETE',
-            headers: { 'Authorization': `Bearer ${token}` }
-          });
-        }
+      const parsed = parsePhaImportFile(data, file.name);
+      const validNodeGroups = (parsed.nodeGroups || []).filter(g => Array.isArray(g.scenarios) && g.scenarios.length > 0);
+      if (validNodeGroups.length === 0) {
+        throw new Error('No valid HAZOP rows found in the uploaded file.');
       }
 
-      let localDeviations = [...allDeviations];
-      let localCauses = [...allCauses];
+      const token = localStorage.getItem('token');
 
-      for (const row of rows) {
-        // Skip if row is mostly empty
-        if (!row['DEVIATION'] && !row['CAUSE'] && !row['CONSEQUENCE (IMMEDIATE)']) continue;
+      const importRowsIntoNode = async (nodeId, rowsList, localDevs, localCauses) => {
+        const devOriginMap = new Map();
+        const causeOriginMap = new Map();
 
-        const param = row['DEVIATION (PARAM)'] || '';
-        const mat = row['DEVIATION (MATERIAL)'] || '';
-        const eq = row['DEVIATION (EQUIPMENT)'] || '';
-        const ins = row['DEVIATION (INSTRUMENT)'] || '';
-        const devAuto = row['DEVIATION'] || '';
-        
-        let devId = null;
-        let existingDev = localDeviations.find(d => 
-          (d.deviationAuto && devAuto && d.deviationAuto === devAuto) ||
-          (d.parameter === param && d.processFlowMaterial === mat && d.locationFrom === eq && d.locationTo === ins)
-        );
-
-        if (existingDev) {
-          devId = existingDev._id;
-        } else if (devAuto || param || mat) {
-          // Create deviation
-          const res = await fetch(`${API_BASE}/api/deviations/${study._id}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ parameter: param, processFlowMaterial: mat, locationFrom: eq, locationTo: ins, deviationAuto: devAuto })
-          });
-          if (res.ok) {
-            const newDev = await res.json();
-            localDeviations.push(newDev);
-            devId = newDev._id;
+        const calcRisk = (sVal, lVal) => {
+          const s = parseInt(sVal, 10) || 0;
+          const l = parseInt(lVal, 10) || 0;
+          if (!s || !l) return '';
+          if (riskCriteria?.matrixCells) {
+            const cell = riskCriteria.matrixCells.find(c => c.severityLevel === s && c.likelihoodLevel === l);
+            return cell ? String(cell.score) : String(s * l);
           }
-        }
+          return String(s * l);
+        };
 
-        const causeDesc = row['CAUSE'] || '';
-        let causeId = null;
-        if (causeDesc) {
-          let existingCause = localCauses.find(c => c.description === causeDesc);
-          if (existingCause) {
-            causeId = existingCause._id;
+        for (const row of rowsList) {
+          let devId = null;
+          const devKey = row.deviationOriginKey ? `${row.deviationOriginKey}::${row.deviation}` : '';
+          if (devKey && devOriginMap.has(devKey)) {
+            devId = devOriginMap.get(devKey);
           } else {
-            // Create cause
-            const res = await fetch(`${API_BASE}/api/causes/${study._id}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-              body: JSON.stringify({ description: causeDesc })
-            });
-            if (res.ok) {
-              const newCause = await res.json();
-              localCauses.push(newCause);
-              causeId = newCause._id;
+            const existingDev = localDevs.find(d =>
+              (d.deviationAuto && row.deviation && d.deviationAuto === row.deviation) ||
+              (row.parameter && d.parameter === row.parameter && d.processFlowMaterial === row.processFlowMaterial && d.locationFrom === row.locationFrom && d.locationTo === row.locationTo)
+            );
+            if (existingDev) {
+              devId = existingDev._id;
+              if (devKey) devOriginMap.set(devKey, devId);
+            } else if (row.deviation || row.parameter || row.processFlowMaterial || row.cause || row.consequencesImmediate) {
+              const res = await fetch(`${API_BASE}/api/deviations/${study._id}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({
+                  guidewords: row.guidewords || '',
+                  parameter: row.parameter || '',
+                  processFlowMaterial: row.processFlowMaterial || '',
+                  locationFrom: row.locationFrom || '',
+                  locationTo: row.locationTo || '',
+                  deviationAuto: row.deviation || ''
+                })
+              });
+              if (res.ok) {
+                const newDev = await res.json();
+                localDevs.push(newDev);
+                devId = newDev._id;
+                if (devKey) devOriginMap.set(devKey, devId);
+              }
             }
           }
+
+          let causeId = null;
+          const causeKey = `${devId || 'nodev'}::${row.causeOriginKey || ''}::${row.cause}`;
+          if (row.cause) {
+            if (causeOriginMap.has(causeKey)) {
+              causeId = causeOriginMap.get(causeKey);
+            } else {
+              const res = await fetch(`${API_BASE}/api/causes/${study._id}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ description: row.cause })
+              });
+              if (res.ok) {
+                const newCause = await res.json();
+                localCauses.push(newCause);
+                causeId = newCause._id;
+                causeOriginMap.set(causeKey, causeId);
+              }
+            }
+          }
+
+          const inRiskRR = row.inherentRiskRR || calcRisk(row.inherentRiskS, row.inherentRiskL);
+          const mitRiskRR = row.mitigatedRiskRR || calcRisk(row.mitigatedRiskS, row.mitigatedRiskL);
+          const resRiskRR = row.residualRiskRR || calcRisk(row.residualRiskS, row.residualRiskL);
+
+          const scRes = await fetch(`${API_BASE}/api/scenarios/${study._id}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({
+              nodeId,
+              ...(devId ? { deviationId: devId } : {}),
+              ...(causeId ? { causeId: causeId } : {}),
+              consequenceGroupId: row.consequenceGroupId || '',
+              ...(row.safeguardGroupId ? { safeguardGroupId: row.safeguardGroupId } : {}),
+              ...(row.recommendationGroupId ? { recommendationGroupId: row.recommendationGroupId } : {}),
+              consequencesImmediate: row.consequencesImmediate || '',
+              consequencesUltimate: row.consequencesUltimate || '',
+              consequenceCategory: row.consequenceCategory || '',
+              inherentRiskS: row.inherentRiskS || '',
+              inherentRiskL: row.inherentRiskL || '',
+              inherentRiskRR: inRiskRR,
+              presentProtection: row.presentProtection || '',
+              safeguardType: row.safeguardType || '',
+              mitigatedRiskS: row.mitigatedRiskS || '',
+              mitigatedRiskL: row.mitigatedRiskL || '',
+              mitigatedRiskRR: mitRiskRR,
+              additionalProtection: row.additionalProtection || '',
+              recommendationNo: row.recommendationNo || '',
+              additionalProtectionType: row.additionalProtectionType || '',
+              residualRiskS: row.residualRiskS || '',
+              residualRiskL: row.residualRiskL || '',
+              residualRiskRR: resRiskRR,
+              remarks: row.remarks || '',
+              status: row.status || '',
+              isLopa: Boolean(row.isLopa),
+              isBowtie: Boolean(row.isBowtie)
+            })
+          });
+
+          if (!scRes.ok) {
+            const errText = await scRes.text();
+            throw new Error(`Failed to save scenario: ${errText}`);
+          }
         }
+      };
 
-        // Calculate RRs if not provided but S and L are
-        const calcRisk = (sVal, lVal) => {
-          const s = parseInt(sVal) || 0;
-          const l = parseInt(lVal) || 0;
-          if (!s || !l || !riskCriteria) return '';
-          const cell = riskCriteria.matrixCells.find(c => c.severityLevel === s && c.likelihoodLevel === l);
-          return cell ? cell.score : s * l;
-        };
-        const inRiskRR = row['INHERENT RISK RR'] || calcRisk(row['INHERENT RISK S'], row['INHERENT RISK L']);
-        const mitRiskRR = row['MITIGATED RISK RR'] || calcRisk(row['MITIGATED RISK S'], row['MITIGATED RISK L']);
-        const resRiskRR = row['RESIDUAL RISK RR'] || calcRisk(row['RESIDUAL RISK S'], row['RESIDUAL RISK L']);
+      const localDeviations = [...allDeviations];
+      const localCauses = [...allCauses];
+      let targetNodeId = selectedNodeId;
 
-        // Create scenario
-        const scRes = await fetch(`${API_BASE}/api/scenarios/${study._id}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({
-            nodeId: targetNodeId,
-            ...(devId ? { deviationId: devId } : {}),
-            ...(causeId ? { causeId: causeId } : {}),
-            consequencesImmediate: row['CONSEQUENCE (IMMEDIATE)'] || '',
-            consequencesUltimate: row['CONSEQUENCE (ULTIMATE)'] || '',
-            consequenceCategory: row['CAT'] || '',
-            inherentRiskS: row['INHERENT RISK S'] || '',
-            inherentRiskL: row['INHERENT RISK L'] || '',
-            inherentRiskRR: inRiskRR,
-            presentProtection: row['EXISTING PROTECTION'] || row['EXISTING PROTECTION (SAFEGUARDS)'] || row['PRESENT/PLANNED PROTECTION'] || row['PRESENT / PLANNED PROTECTION'] || '',
-            mitigatedRiskS: row['MITIGATED RISK S'] || '',
-            mitigatedRiskL: row['MITIGATED RISK L'] || '',
-            mitigatedRiskRR: mitRiskRR,
-            additionalProtection: row['ADDITIONAL PROTECTION'] || '',
-            residualRiskS: row['RESIDUAL RISK S'] || '',
-            residualRiskL: row['RESIDUAL RISK L'] || '',
-            residualRiskRR: resRiskRR,
-            remarks: row['REMARKS'] || '',
-            status: row['STATUS'] || 'Open'
-          })
-        });
+      if (importMode === 'new') {
+        const useManualName = Boolean(newNodeName.trim()) && validNodeGroups.length === 1;
+        let firstCreatedNodeId = null;
 
-        if (!scRes.ok) {
-          const errText = await scRes.text();
-          throw new Error(`Failed to save scenario: ${errText}`);
+        for (const group of validNodeGroups) {
+          const nodeDesc = useManualName ? newNodeName.trim() : (group.nodeName || 'Imported Node');
+          const res = await fetch(`${API_BASE}/api/nodes/${study._id}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ description: nodeDesc })
+          });
+          if (!res.ok) throw new Error('Failed to create new node');
+          const newNode = await res.json();
+          if (!firstCreatedNodeId) firstCreatedNodeId = newNode._id;
+          await importRowsIntoNode(newNode._id, group.scenarios, localDeviations, localCauses);
         }
+        targetNodeId = firstCreatedNodeId;
+      } else {
+        if (importMode === 'overwrite' && targetNodeId) {
+          const scenariosToDelete = scenarios.filter(s => (s.nodeId?._id === targetNodeId) || (s.nodeId === targetNodeId));
+          for (const s of scenariosToDelete) {
+            await fetch(`${API_BASE}/api/scenarios/${s._id}`, {
+              method: 'DELETE',
+              headers: { 'Authorization': `Bearer ${token}` }
+            });
+          }
+        }
+        const combinedRows = validNodeGroups.flatMap(g => g.scenarios);
+        await importRowsIntoNode(targetNodeId, combinedRows, localDeviations, localCauses);
       }
 
       setAllDeviations(localDeviations);
       setAllCauses(localCauses);
-      
+
       if (importMode === 'new') {
         await fetchNodes();
         setSelectedNodeId(targetNodeId);
@@ -3460,8 +3486,8 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
       alert('Import completed successfully.');
     } catch (error) {
       console.error('Import error:', error);
-      alert('Failed to import data. Please ensure it matches the template.');
-      setLoading(false); // Make sure to disable loading on error
+      alert(error?.message || 'Failed to import data. Please ensure it matches the template.');
+      setLoading(false);
     }
     
     // Reset file input
@@ -5035,7 +5061,7 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
           </button>
           <button className="toolbar-btn" onClick={() => setShowReportSettings(true)} title="Report Settings" style={{fontSize: '12px'}}>⚙️ Report Settings</button>
           <button className="toolbar-btn" onClick={() => setShowImportModal(true)} title="Import Data" style={{fontSize: '12px'}}>📤 Import</button>
-          <input id="file-upload-input" type="file" accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" style={{display: 'none'}} onChange={handleFileUpload} />
+          <input id="file-upload-input" type="file" accept=".csv, .xls, .xlsx, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" style={{display: 'none'}} onChange={handleFileUpload} />
           <button className="toolbar-btn" onClick={() => exportToExcel(false)} title="Export Current Node to Excel with Matrix Colors" style={{fontSize: '12px', fontWeight: '600', color: '#16a34a'}}>📥 Excel (Node)</button>
           <button className="toolbar-btn" onClick={() => exportToExcel(true)} title="Export All Nodes to Excel with Matrix Colors" style={{fontSize: '12px', fontWeight: '600', color: '#15803d'}}>📥 Excel (All)</button>
           <button className="toolbar-btn" onClick={() => exportToCSV(false)} title="Export CSV" style={{fontSize: '12px'}}>📥 CSV</button>
@@ -6147,13 +6173,13 @@ const PHAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme , canEdit}
             
             {importMode === 'new' && (
               <div style={{marginBottom: '20px'}}>
-                <label style={{display: 'block', fontSize: '12px', marginBottom: '6px', fontWeight: 'bold'}}>New Node Name/Description</label>
+                <label style={{display: 'block', fontSize: '12px', marginBottom: '6px', fontWeight: 'bold'}}>New Node Name/Description (Optional if file has Node banners)</label>
                 <input 
                   type="text" 
                   value={newNodeName} 
                   onChange={e => setNewNodeName(e.target.value)} 
                   style={{width: '95%', padding: '10px', borderRadius: '4px', border: '1px solid #d1d5db'}} 
-                  placeholder="E.g., Node 2: Feed System" 
+                  placeholder="Leave blank to use Node name(s) from file..." 
                 />
               </div>
             )}

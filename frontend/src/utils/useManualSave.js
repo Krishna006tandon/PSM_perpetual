@@ -33,6 +33,8 @@ export function useManualSave({ enabled = true, autoSaveDelayMs = 1800 } = {}) {
   const dirtyVersionsRef = useRef(new Map()); // key -> monotonic edit counter
   const debounceTimersRef = useRef(new Map()); // key -> timeoutId
   const inFlightRef = useRef(new Set());   // active Promises
+  const keyChainsRef = useRef(new Map());  // key -> tail Promise for per-key serialization
+  const manualSaveQueueRef = useRef(Promise.resolve());
   const lastErrorRef = useRef(null);
   const enabledRef = useRef(enabled);
 
@@ -73,15 +75,29 @@ export function useManualSave({ enabled = true, autoSaveDelayMs = 1800 } = {}) {
     }
   }, []);
 
+  const enqueueKeySave = useCallback((key, taskFn) => {
+    if (!key) return taskFn();
+    const prev = keyChainsRef.current.get(key) || Promise.resolve();
+    const next = prev.catch(() => {}).then(() => taskFn());
+    keyChainsRef.current.set(key, next);
+    next.finally(() => {
+      if (keyChainsRef.current.get(key) === next) {
+        keyChainsRef.current.delete(key);
+      }
+    }).catch(() => {});
+    return next;
+  }, []);
+
   /**
    * Wrap an autosave Promise (e.g., from onBlur) so failures keep the item dirty
    * and successes clear it only if no newer edits arrived while saving.
+   * Serializes saves per key so an older request can never overwrite a newer edit on the server.
    */
   const trackAutoSave = useCallback((key, promiseOrFactory) => {
     clearDebounceTimer(key);
     const startVer = key ? (dirtyVersionsRef.current.get(key) || 0) : 0;
 
-    const runPromise = (async () => {
+    const runPromise = enqueueKeySave(key, async () => {
       try {
         const res = typeof promiseOrFactory === 'function' ? await promiseOrFactory() : await promiseOrFactory;
         await assertResponsesOk(res);
@@ -107,7 +123,7 @@ export function useManualSave({ enabled = true, autoSaveDelayMs = 1800 } = {}) {
         setSaveState('error');
         throw err;
       }
-    })();
+    });
 
     inFlightRef.current.add(runPromise);
     setSaveState('saving');
@@ -129,7 +145,7 @@ export function useManualSave({ enabled = true, autoSaveDelayMs = 1800 } = {}) {
       .catch(() => {});
 
     return runPromise;
-  }, [clearDebounceTimer]);
+  }, [clearDebounceTimer, enqueueKeySave]);
 
   /**
    * Mark an entity/field as having unsaved local edits and register a fallback saveFn.
@@ -180,7 +196,7 @@ export function useManualSave({ enabled = true, autoSaveDelayMs = 1800 } = {}) {
   /**
    * Manually flush any active input blur, await in-flight requests, and save all remaining dirty items.
    */
-  const handleManualSave = useCallback(async () => {
+  const runManualSaveFlush = useCallback(async () => {
     if (!enabled) return { ok: true };
 
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
@@ -212,15 +228,25 @@ export function useManualSave({ enabled = true, autoSaveDelayMs = 1800 } = {}) {
       let passFailed = false;
       for (const [key, saveFn] of entries) {
         const startVer = dirtyVersionsRef.current.get(key) || 0;
-        if (typeof saveFn !== 'function') {
+        const activeFn = dirtySavesRef.current.get(key) || saveFn;
+        if (typeof activeFn !== 'function') {
           if ((dirtyVersionsRef.current.get(key) || 0) === startVer) {
             dirtySavesRef.current.delete(key);
           }
           continue;
         }
         try {
-          const res = await saveFn();
-          await assertResponsesOk(res);
+          const savePromise = enqueueKeySave(key, async () => {
+            const latestFn = dirtySavesRef.current.get(key) || activeFn;
+            const res = await latestFn();
+            await assertResponsesOk(res);
+          });
+          inFlightRef.current.add(savePromise);
+          try {
+            await savePromise;
+          } finally {
+            inFlightRef.current.delete(savePromise);
+          }
           if ((dirtyVersionsRef.current.get(key) || 0) === startVer) {
             dirtySavesRef.current.delete(key);
           }
@@ -250,7 +276,13 @@ export function useManualSave({ enabled = true, autoSaveDelayMs = 1800 } = {}) {
     setLastSavedAt(new Date());
     setSaveState('saved');
     return { ok: true };
-  }, [enabled]);
+  }, [enabled, enqueueKeySave]);
+
+  const handleManualSave = useCallback(() => {
+    const next = manualSaveQueueRef.current.catch(() => {}).then(() => runManualSaveFlush());
+    manualSaveQueueRef.current = next;
+    return next;
+  }, [runManualSaveFlush]);
 
   // Ctrl+S / Cmd+S shortcut for Manual Save
   useEffect(() => {

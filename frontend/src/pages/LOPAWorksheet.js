@@ -445,6 +445,7 @@ const LOPAWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit 
           }
           return sc;
         });
+        scenariosRef.current = scData;
         setScenarios(scData);
       }
 

@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import StudyLayout from '../components/StudyLayout';
+import { getApiUrl } from '../utils/apiConfig';
 import './MomWorksheet.css';
+
+const API_BASE = getApiUrl();
 
 const MomWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, onUpdate }) => {
   const [dates, setDates] = useState([]);
@@ -23,7 +26,7 @@ const MomWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, 
       const fetchMembers = async () => {
         try {
           const token = localStorage.getItem('token');
-          const res = await fetch(`https://api.perpetualsolutions.co.in/api/teams/${study._id}`, {
+          const res = await fetch(`${API_BASE}/api/teams/${study._id}`, {
             headers: { 'Authorization': `Bearer ${token}` }
           });
           if (res.ok) {
@@ -75,7 +78,7 @@ const MomWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, 
 
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`https://api.perpetualsolutions.co.in/api/studies/${study._id}`, {
+      const res = await fetch(`${API_BASE}/api/studies/${study._id}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -86,6 +89,9 @@ const MomWorksheet = ({ study, onBack, onNavigate, theme, toggleTheme, canEdit, 
       if (res.ok && onUpdate) {
         const updatedStudy = await res.json();
         onUpdate(updatedStudy);
+      } else if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        console.error('Failed to save MOM:', err.message || res.status);
       }
     } catch (err) {
       console.error('Failed to save MOM:', err);

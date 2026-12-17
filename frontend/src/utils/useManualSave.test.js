@@ -157,4 +157,57 @@ describe('useManualSave & ManualSaveButton', () => {
     expect(deferredSaveFn).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain('Saved ✓');
   });
+
+  test('serializes concurrent autosaves for the same key so older saves never overwrite newer ones', async () => {
+    const events = [];
+    let resolveFirst;
+    let resolveSecond;
+    let callIdx = 0;
+
+    const orderedSaveFn = jest.fn(() => {
+      callIdx += 1;
+      const myIdx = callIdx;
+      events.push(`start:${myIdx}`);
+      if (myIdx === 1) {
+        return new Promise((resolve) => {
+          resolveFirst = () => {
+            events.push(`end:${myIdx}`);
+            resolve({ ok: true, status: 200 });
+          };
+        });
+      }
+      return new Promise((resolve) => {
+        resolveSecond = () => {
+          events.push(`end:${myIdx}`);
+          resolve({ ok: true, status: 200 });
+        };
+      });
+    });
+
+    await act(async () => {
+      root.render(<TestHarness onSaveFn={orderedSaveFn} />);
+    });
+
+    await act(async () => {
+      container.querySelector('[data-testid="trigger-autosave"]').click();
+    });
+    expect(events).toEqual(['start:1']);
+
+    await act(async () => {
+      container.querySelector('[data-testid="trigger-autosave"]').click();
+    });
+    // Second save must wait for first save to finish before starting
+    expect(events).toEqual(['start:1']);
+
+    await act(async () => {
+      resolveFirst();
+    });
+    expect(events).toEqual(['start:1', 'end:1', 'start:2']);
+
+    await act(async () => {
+      resolveSecond();
+    });
+    expect(events).toEqual(['start:1', 'end:1', 'start:2', 'end:2']);
+    expect(container.textContent).toContain('Saved ✓');
+  });
 });

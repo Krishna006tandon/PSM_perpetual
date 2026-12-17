@@ -6,6 +6,7 @@ import AutoResizeTextarea from '../components/AutoResizeTextarea';
 import { useManualSave } from '../utils/useManualSave';
 import ManualSaveButton from '../components/ManualSaveButton';
 import { getApiUrl } from '../utils/apiConfig';
+import { sortStudyScenarios, buildStudyRecommendationRegistry } from '../utils/recommendationUtils';
 import './DynamicRegistry.css';
 
 const API_BASE = getApiUrl();
@@ -71,6 +72,14 @@ const ActionTrackingRegistry = ({
     fetchData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [study._id]);
+
+  const sortedScenarios = useMemo(() => {
+    return sortStudyScenarios(scenarios, nodes);
+  }, [scenarios, nodes]);
+
+  const { recNumberMap } = useMemo(() => {
+    return buildStudyRecommendationRegistry(sortedScenarios);
+  }, [sortedScenarios]);
 
   const fetchData = async () => {
     setLoading(true);
@@ -470,7 +479,7 @@ const ActionTrackingRegistry = ({
         allUpdates.push({
           ...entry,
           scenarioId: sc._id,
-          rowLabel: `R${idx + 1}`,
+          rowLabel: recNumberMap[sc._id] || `R${idx + 1}`,
           recommendation: sc.additionalProtection || '',
           nodeName: sc.nodeId?.description || ''
         });
@@ -511,8 +520,8 @@ const ActionTrackingRegistry = ({
   const handleExportSummaryExcel = () => {
     const wb = XLSX.utils.book_new();
 
-    const summaryRows = scenarios.map((sc, idx) => ({
-      'Action #': `R${idx + 1}`,
+    const summaryRows = sortedScenarios.map((sc, idx) => ({
+      'Action #': recNumberMap[sc._id] || `R${idx + 1}`,
       'Node': sc.nodeId?.description || '',
       'Recommendation': sc.additionalProtection || '',
       'Responsible Person': sc.actionTrackingData?.assignAction || 'Unassigned',
@@ -680,7 +689,7 @@ const ActionTrackingRegistry = ({
     const userName = String(currentUser?.name || '').trim().toLowerCase();
     const userEmail = String(currentUser?.email || '').trim().toLowerCase();
 
-    const filtered = scenarios.filter(sc => {
+    const filtered = sortedScenarios.filter(sc => {
       // Action Owner (not Manager) only sees actions assigned to them
       if (isActionOwner && !isManagerUser && !canEditFull) {
         const assigned = String((sc.actionTrackingData && sc.actionTrackingData.assignAction) || '').trim().toLowerCase();
@@ -709,12 +718,13 @@ const ActionTrackingRegistry = ({
 
       if (searchTerm.trim()) {
         const term = searchTerm.toLowerCase();
+        const recNo = (recNumberMap[sc._id] || '').toLowerCase();
         const node = (sc.nodeId?.description || '').toLowerCase();
         const rec = (sc.additionalProtection || '').toLowerCase();
         const remarks = (sc.remarks || '').toLowerCase();
         const status = (sc.status || '').toLowerCase();
         const actionData = Object.values(sc.actionTrackingData || {}).join(' ').toLowerCase();
-        if (!node.includes(term) && !rec.includes(term) && !remarks.includes(term) && !status.includes(term) && !actionData.includes(term)) {
+        if (!recNo.includes(term) && !node.includes(term) && !rec.includes(term) && !remarks.includes(term) && !status.includes(term) && !actionData.includes(term)) {
           return false;
         }
       }
@@ -757,7 +767,7 @@ const ActionTrackingRegistry = ({
       return String(valA).localeCompare(String(valB)) * dir;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scenarios, searchTerm, statusFilter, ownerFilter, todayIso, sortConfig, isActionOwner, isManagerUser, canEditFull, currentUser]);
+  }, [sortedScenarios, recNumberMap, searchTerm, statusFilter, ownerFilter, todayIso, sortConfig, isActionOwner, isManagerUser, canEditFull, currentUser]);
 
   const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(filteredScenarios.length / pageSize));
 
@@ -1037,12 +1047,13 @@ const ActionTrackingRegistry = ({
             <tbody>
               {!loading && paginatedScenarios.map((sc, index) => {
                 const globalIndex = pageSize === 'all' ? index + 1 : (currentPage - 1) * pageSize + index + 1;
+                const displayActionNo = recNumberMap[sc._id] || `R${globalIndex}`;
                 const historyCount = (sc.actionHistory || []).length;
                 const overdueRow = isScenarioOverdue(sc);
                 return (
                 <tr key={sc._id} style={overdueRow ? { backgroundColor: 'rgba(254, 226, 226, 0.35)' } : undefined}>
                   <td style={{textAlign:'center'}}>
-                    R{globalIndex}
+                    {displayActionNo}
                     {overdueRow && (
                       <div style={{ fontSize: '10px', color: '#dc2626', fontWeight: 700 }}>OVERDUE</div>
                     )}
